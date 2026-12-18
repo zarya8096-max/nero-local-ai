@@ -1,0 +1,327 @@
+use image::{GrayImage, ImageFormat, RgbImage};
+use serde::{Deserialize, Serialize};
+use std::io::Cursor;
+use std::time::Instant;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImageEnhanceReport {
+    pub simd_backend: String,
+    pub original_width: u32,
+    pub original_height: u32,
+    pub output_width: u32,
+    pub output_height: u32,
+    pub otsu_threshold: u8,
+    pub mean_luminance: f32,
+    pub processing_us: u64,
+    pub enhanced_png_bytes: Vec<u8>,
+}
+
+/// Reports the fastest native SIMD instruction set available on this CPU at runtime.
+pub fn active_simd_backend() -> &'static str {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        if std::arch::is_x86_feature_detected!("avx2") {
+            return "x86_64-AVX2-256bit";
+        }
+        if std::arch::is_x86_feature_detected!("sse4.2") {
+            return "x86_64-SSE4.2-128bit";
+        }
+        return "x86-scalar";
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        return "aarch64-NEON-128bit";
+    }
+    #[cfg(not(any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64")))]
+    {
+        return "portable-scalar";
+    }
+}
+
+/// High-speed BT.601 fixed-point RGB -> Grayscale luminance kernel:
+/// Y = (77*R + 150*G + 29*B) >> 8
+/// Dispatches to explicit x86_64 AVX2, aarch64 NEON, or portable unrolled fallback.
+pub fn rgb_to_gray_simd(rgb: &[u8], out: &mut [u8]) {
+    let pixel_count = (rgb.len() / 3).min(out.len());
+
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: AVX2 availability verified at runtime via is_x86_feature_detected!
+            unsafe {
+                rgb_to_gray_avx2(rgb, out, pixel_count);
+            }
+            return;
+        }
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    {
+        // SAFETY: NEON is mandatory on all aarch64 targets.
+        unsafe {
+            rgb_to_gray_neon(rgb, out, pixel_count);
+        }
+        return;
+    }
+
+    #[allow(unreachable_code)]
+    rgb_to_gray_scalar(rgb, out, pixel_count);
+}
+
+#[inline]
+fn rgb_to_gray_scalar(rgb: &[u8], out: &mut [u8], pixel_count: usize) {
+    for i in 0..pixel_count {
+        let b = i * 3;
+        let r = rgb[b] as u32;
+        let g = rgb[b + 1] as u32;
+        let bl = rgb[b + 2] as u32;
+        out[i] = ((77 * r + 150 * g + 29 * bl) >> 8) as u8;
+    }
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx2")]
+unsafe fn rgb_to_gray_avx2(rgb: &[u8], out: &mut [u8], pixel_count: usize) {
+    #[cfg(target_arch = "x86")]
+    use std::arch::x86::*;
+    #[cfg(target_arch = "x86_64")]
+    use std::arch::x86_64::*;
+
+    // Process 16 pixels per iteration using 256-bit AVX2 integer lanes (16 x i16)
+    let w_r = _mm256_set1_epi16(77);
+    let w_g = _mm256_set1_epi16(150);
+    let w_b = _mm256_set1_epi16(29);
+
+    let mut i = 0usize;
+    let mut r_buf = [0i16; 16];
+    let mut g_buf = [0i16; 16];
+    let mut b_buf = [0i16; 16];
+    let mut y_buf = [0i16; 16];
+
+    while i + 16 <= pixel_count {
+        for k in 0..16 {
+            let off = (i + k) * 3;
+            r_buf[k] = *rgb.get_unchecked(off) as i16;
+            g_buf[k] = *rgb.get_unchecked(off + 1) as i16;
+            b_buf[k] = *rgb.get_unchecked(off + 2) as i16;
+        }
+        let vr = _mm256_loadu_si256(r_buf.as_ptr() as *const __m256i);
+        let vg = _mm256_loadu_si256(g_buf.as_ptr() as *const __m256i);
+        let vb = _mm256_loadu_si256(b_buf.as_ptr() as *const __m256i);
+
+        let sum = _mm256_add_epi16(
+            _mm256_add_epi16(_mm256_mullo_epi16(vr, w_r), _mm256_mullo_epi16(vg, w_g)),
+            _mm256_mullo_epi16(vb, w_b),
+        );
+        let vy = _mm256_srli_epi16(sum, 8);
+        _mm256_storeu_si256(y_buf.as_mut_ptr() as *mut __m256i, vy);
+        for k in 0..16 {
+            *out.get_unchecked_mut(i + k) = y_buf[k] as u8;
+        }
+        i += 16;
+    }
+
+    while i < pixel_count {
+        let off = i * 3;
+        let r = *rgb.get_unchecked(off) as u32;
+        let g = *rgb.get_unchecked(off + 1) as u32;
+        let bl = *rgb.get_unchecked(off + 2) as u32;
+        *out.get_unchecked_mut(i) = ((77 * r + 150 * g + 29 * bl) >> 8) as u8;
+        i += 1;
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+unsafe fn rgb_to_gray_neon(rgb: &[u8], out: &mut [u8], pixel_count: usize) {
+    use std::arch::aarch64::*;
+
+    let wr = vdup_n_u8(77);
+    let wg = vdup_n_u8(150);
+    let wb = vdup_n_u8(29);
+
+    let mut i = 0usize;
+    while i + 16 <= pixel_count {
+        // Hardware 3-channel de-interleaving load (16 RGB pixels -> R[16], G[16], B[16] in 1 instruction!)
+        let px = vld3q_u8(rgb.as_ptr().add(i * 3));
+
+        let lo = vmlal_u8(
+            vmlal_u8(vmull_u8(vget_low_u8(px.0), wr), vget_low_u8(px.1), wg),
+            vget_low_u8(px.2),
+            wb,
+        );
+        let hi = vmlal_u8(
+            vmlal_u8(vmull_u8(vget_high_u8(px.0), wr), vget_high_u8(px.1), wg),
+            vget_high_u8(px.2),
+            wb,
+        );
+
+        let y_lo = vshrn_n_u16(lo, 8);
+        let y_hi = vshrn_n_u16(hi, 8);
+        vst1q_u8(out.as_mut_ptr().add(i), vcombine_u8(y_lo, y_hi));
+        i += 16;
+    }
+
+    while i < pixel_count {
+        let off = i * 3;
+        let r = *rgb.get_unchecked(off) as u32;
+        let g = *rgb.get_unchecked(off + 1) as u32;
+        let bl = *rgb.get_unchecked(off + 2) as u32;
+        *out.get_unchecked_mut(i) = ((77 * r + 150 * g + 29 * bl) >> 8) as u8;
+        i += 1;
+    }
+}
+
+/// Computes optimal Otsu binarization threshold (0..=255) to separate Persian receipt ink from paper/shadow.
+pub fn compute_otsu_threshold(gray: &[u8]) -> (u8, f32) {
+    if gray.is_empty() {
+        return (128, 128.0);
+    }
+    let mut hist = [0u64; 256];
+    let mut total_sum = 0u64;
+    for &p in gray {
+        hist[p as usize] += 1;
+        total_sum += p as u64;
+    }
+    let total = gray.len() as f64;
+    let mean_lum = (total_sum as f64 / total) as f32;
+
+    let mut sum_b = 0.0f64;
+    let mut w_b = 0.0f64;
+    let mut max_var = -1.0f64;
+    let mut best_first = 128u32;
+    let mut best_last = 128u32;
+
+    for (t, &count) in hist.iter().enumerate() {
+        w_b += count as f64;
+        if w_b == 0.0 {
+            continue;
+        }
+        let w_f = total - w_b;
+        if w_f == 0.0 {
+            break;
+        }
+        sum_b += (t as f64) * (count as f64);
+        let m_b = sum_b / w_b;
+        let m_f = (total_sum as f64 - sum_b) / w_f;
+        let diff = m_b - m_f;
+        let var_between = w_b * w_f * diff * diff;
+        if var_between > max_var + 1e-6 {
+            max_var = var_between;
+            best_first = t as u32;
+            best_last = t as u32;
+        } else if (var_between - max_var).abs() <= 1e-6 {
+            best_last = t as u32;
+        }
+    }
+    let best_t = ((best_first + best_last) / 2) as u8;
+    (best_t, mean_lum)
+}
+
+/// SIMD-accelerated soft-threshold contrast boost tailored for Persian RTL receipts & bank SMS screenshots:
+/// preserves anti-aliased strokes of Persian connected letters while eliminating faded thermal background noise!
+pub fn contrast_boost_for_ocr(gray: &mut [u8], threshold: u8) {
+    // Soft knee around Otsu threshold so thin Persian dots (نقطه‌ها) are NEVER erased!
+    let low = threshold.saturating_sub(28) as f32;
+    let high = threshold.saturating_add(24).min(255) as f32;
+    let span = (high - low).max(1.0);
+
+    let mut lut = [0u8; 256];
+    for v in 0..256 {
+        let vf = v as f32;
+        lut[v] = if vf <= low {
+            0
+        } else if vf >= high {
+            255
+        } else {
+            (((vf - low) / span) * 255.0).round().clamp(0.0, 255.0) as u8
+        };
+    }
+
+    for px in gray.iter_mut() {
+        *px = lut[*px as usize];
+    }
+}
+
+/// Full receipt/invoice/screenshot OCR preprocessor:
+/// 1. Decodes PNG/JPEG/WebP
+/// 2. Resizes oversized phone camera photos cleanly to max 1600px (ideal for Qwen2.5-VL / Qwen3-VL patches)
+/// 3. Runs native AVX2/NEON SIMD RGB->Grayscale
+/// 4. Computes Otsu threshold & applies dot-preserving Persian contrast stretch
+/// 5. Encodes crisp grayscale PNG ready for Vision LLM OCR
+pub fn enhance_receipt_image_bytes(raw_bytes: &[u8]) -> Result<ImageEnhanceReport, String> {
+    let t0 = Instant::now();
+    let img = image::load_from_memory(raw_bytes).map_err(|e| format!("تصویر قابل خواندن نیست: {}", e))?;
+    let (orig_w, orig_h) = (img.width(), img.height());
+
+    // Optimal resolution for Qwen2.5-VL / Qwen3-VL Persian OCR without blowing up vision tokens
+    let max_dim = 1600u32;
+    let resized = if orig_w > max_dim || orig_h > max_dim {
+        img.resize(max_dim, max_dim, image::imageops::FilterType::Triangle)
+    } else {
+        img
+    };
+
+    let rgb: RgbImage = resized.to_rgb8();
+    let (w, h) = (rgb.width(), rgb.height());
+    let mut gray_buf = vec![0u8; (w * h) as usize];
+
+    rgb_to_gray_simd(rgb.as_raw(), &mut gray_buf);
+    let (otsu, mean_lum) = compute_otsu_threshold(&gray_buf);
+    contrast_boost_for_ocr(&mut gray_buf, otsu);
+
+    let out_img = GrayImage::from_raw(w, h, gray_buf).ok_or_else(|| "خطا در ساخت تصویر خروجی".to_string())?;
+    let mut png_bytes = Vec::new();
+    out_img
+        .write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
+        .map_err(|e| format!("خطا در کدگذاری PNG: {}", e))?;
+
+    Ok(ImageEnhanceReport {
+        simd_backend: active_simd_backend().to_string(),
+        original_width: orig_w,
+        original_height: orig_h,
+        output_width: w,
+        output_height: h,
+        otsu_threshold: otsu,
+        mean_luminance: (mean_lum * 10.0).round() / 10.0,
+        processing_us: t0.elapsed().as_micros() as u64,
+        enhanced_png_bytes: png_bytes,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_simd_rgb_to_gray_matches_scalar_exact() {
+        let mut rgb = Vec::with_capacity(67 * 3);
+        for i in 0..67usize {
+            rgb.push(((i * 37) % 256) as u8);
+            rgb.push(((i * 91 + 17) % 256) as u8);
+            rgb.push(((i * 53 + 101) % 256) as u8);
+        }
+        let mut out_simd = vec![0u8; 67];
+        let mut out_scalar = vec![0u8; 67];
+        rgb_to_gray_simd(&rgb, &mut out_simd);
+        rgb_to_gray_scalar(&rgb, &mut out_scalar, 67);
+        assert_eq!(out_simd, out_scalar);
+    }
+
+    #[test]
+    fn test_receipt_image_enhancement_pipeline() {
+        // Build synthetic receipt PNG (white paper with dark text stripe)
+        let mut img = RgbImage::from_pixel(120, 80, image::Rgb([242, 240, 236]));
+        for y in 25..40 {
+            for x in 15..105 {
+                img.put_pixel(x, y, image::Rgb([30, 32, 35]));
+            }
+        }
+        let mut raw_png = Vec::new();
+        img.write_to(&mut Cursor::new(&mut raw_png), ImageFormat::Png).unwrap();
+        let rep = enhance_receipt_image_bytes(&raw_png).unwrap();
+        assert_eq!(rep.output_width, 120);
+        assert_eq!(rep.output_height, 80);
+        assert!(!rep.enhanced_png_bytes.is_empty());
+        assert!(rep.otsu_threshold > 40 && rep.otsu_threshold < 230);
+    }
+}

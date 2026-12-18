@@ -1,0 +1,102 @@
+name: CI & Windows AVX2 SIMD Release Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test-workspace:
+    name: Rust SIMD, OCR & 44-Standards Guard Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run full workspace tests
+        run: cargo test --workspace
+
+  build-windows:
+    name: Build Windows x64 Native AVX2 Engine (nero-local-ai.exe)
+    needs: test-workspace
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: nero-local-ai-win
+
+      - name: Build optimized Release binary (x86_64 Windows with runtime AVX2 SIMD dispatch)
+        run: cargo build --release --bin nero-local-ai
+
+      - name: Verify unit tests on Windows x64 AVX2
+        run: cargo test --workspace
+
+      - name: Stage release bundle
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-win
+          Copy-Item target/release/nero-local-ai.exe dist-win/
+          Copy-Item modelfiles/* dist-win/
+          Copy-Item datasets/iranian_accounting_44_standards.jsonl dist-win/
+          Get-ChildItem dist-win
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nero-local-ai-windows-x64
+          path: dist-win/*
+          retention-days: 30
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: build-windows
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: nero-local-ai-windows-x64
+          path: release-assets
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-assets
+          sha256sum * > ../SHA256SUMS.txt
+          mv ../SHA256SUMS.txt .
+          ls -lh
+
+      - name: Create or Update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cat << 'EOF' > /tmp/release-notes.md
+          <div dir="rtl" align="right">
+
+          ## ⚡ نِرو AI محلی (`nero-local-ai` ${TAG}) — موتور فوق‌سریع هوش مصنوعی و OCR حسابداری ایران برای هر ۴ نسخه نِرو حساب
+
+          یک موتور بومی واحد نوشته‌شده با **Rust + کرنل‌های سخت‌افزاری SIMD (AVX2 256-bit روی ویندوز x64 و NEON 128-bit روی ARM)** + **ارکستراتور `llama.cpp` (اسمبلی بهینه‌شده GGML AVX2/AVX-512/CUDA/Vulkan)** و پل خودکار Ollama که به‌طور هم‌زمان به هر ۴ اپلیکیشن **نِرو شخصی (`4781`)**، **نِرو فریلنس (`4780`)**، **نِرو بیزینس (`4782`)** و **نِرو شرکتی (`4783`)** از طریق `http://127.0.0.1:4790/v1` سرویس می‌دهد:
+
+          - **روتر هوشمند دو-مدله:** بهترین مدل‌های متن‌باز حسابداری فارسی و Tool Calling (**`Qwen3-4B / 8B / 14B`** و **`Gemma-3-12B`**) + بهترین مدل‌های OCR رسید و فاکتور فارسی/عربی (**`Qwen2.5-VL-3B / 7B`**)
+          - **پیش‌پردازش فوق‌سریع تصویر با AVX2/NEON SIMD:** تبدیل رنگ به خاکستری (`BT.601` برداری)، آستانه‌گذاری Otsu و افزایش کنتراست حافظِ نقطه‌های حروف فارسی پیش از ارسال به مدل بینایی
+          - **نگهبان قطعی تراز ۴۴ استاندارد حسابداری ایران (سازمان حسابرسی — تا استاندارد ۴۳ و ۴۴ اجاره‌ها):** جلوگیری از خطای تراز در اسناد پیشنهادی AI
+          - **داشبورد مدیریت فارسی یکپارچه روی `http://127.0.0.1:4790`** + دانلود مستقیم GGUF از Hugging Face + فایل‌های Modelfile و دیتاست/اسکریپت فاین‌تیون QLoRA!
+
+          </div>
+          EOF
+          sed -i "s/\${TAG}/${TAG}/g" /tmp/release-notes.md
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-assets/* --clobber
+            gh release edit "${TAG}" --notes-file /tmp/release-notes.md
+          else
+            gh release create "${TAG}" release-assets/* \
+              --title "Nero Local AI ${TAG} — موتور بومی SIMD OCR + حسابداری محلی برای هر ۴ نسخه نِرو" \
+              --notes-file /tmp/release-notes.md
+          fi

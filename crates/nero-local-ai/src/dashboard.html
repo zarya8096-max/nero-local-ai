@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>نِرو AI محلی | موتور فوق‌سریع هوش مصنوعی و OCR حسابداری ایران</title>
+  <style>
+    :root { --bg:#070b14; --card:#101728; --inset:#162038; --border:#243252; --text:#eef2ff; --muted:#94a3b8; --cyan:#22d3ee; --emerald:#34d399; --amber:#fbbf24; --indigo:#818cf8; }
+    * { box-sizing:border-box; font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif; }
+    body { margin:0; background:var(--bg); color:var(--text); line-height:1.6; }
+    .wrap { max-width:1240px; margin:0 auto; padding:24px; }
+    .header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:16px; background:linear-gradient(135deg,#0f172a,#1e1b4b); border:1px solid var(--border); border-radius:20px; padding:20px 24px; margin-bottom:20px; }
+    .badge { display:inline-block; padding:4px 10px; border-radius:99px; font-size:12px; font-weight:700; background:rgba(34,211,238,.15); color:var(--cyan); }
+    .badge-ok { background:rgba(52,211,153,.15); color:var(--emerald); }
+    .badge-warn { background:rgba(251,191,36,.15); color:var(--amber); }
+    .grid { display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); margin-bottom:20px; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:18px; padding:18px; }
+    .inset { background:var(--inset); border:1px solid var(--border); border-radius:12px; padding:12px; margin-top:10px; }
+    h1 { margin:0; font-size:20px; }
+    h2 { margin:0 0 12px; font-size:15px; color:var(--cyan); }
+    .muted { color:var(--muted); font-size:12px; }
+    .mono { font-family:ui-monospace,Consolas,monospace; direction:ltr; unicode-bidi:embed; }
+    button { background:var(--cyan); color:#070b14; border:0; border-radius:10px; padding:8px 14px; font-weight:800; cursor:pointer; font-size:12px; }
+    button.ghost { background:transparent; color:var(--cyan); border:1px solid rgba(34,211,238,.4); }
+    textarea, input, select { width:100%; background:#0b1120; color:var(--text); border:1px solid var(--border); border-radius:10px; padding:10px; font-size:13px; }
+    pre { background:#060911; border:1px solid var(--border); border-radius:12px; padding:12px; overflow:auto; font-size:12px; max-height:260px; direction:ltr; text-align:left; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="header">
+      <div>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <h1>⚡ نِرو AI محلی — موتور اختصاصی هوش مصنوعی و OCR حسابداری ایران</h1>
+          <span class="badge">v1.0.0</span>
+          <span id="simdBadge" class="badge badge-ok mono">SIMD</span>
+        </div>
+        <div class="muted" style="margin-top:6px;">
+          یک موتور محلی واحد برای هر ۴ اپلیکیشن نِرو حساب (شخصی، فریلنس، بیزینس، شرکتی) — سازگار با OpenAI API روی <span class="mono">http://127.0.0.1:4790/v1</span>
+        </div>
+      </div>
+      <div id="backendBadge" class="badge">در حال بررسی موتور...</div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h2>🖥️ تشخیص سخت‌افزار و شتاب‌دهنده SIMD</h2>
+        <div id="hwBox" class="muted">در حال بارگذاری...</div>
+      </div>
+      <div class="card">
+        <h2>🔗 وضعیت اتصال هم‌زمان ۴ اپلیکیشن نِرو حساب</h2>
+        <div id="appsBox" class="muted">در حال بررسی پورت‌های ۴۷۸۰ تا ۴۷۸۳...</div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:20px;">
+      <h2>🧠 کاتالوگ بهترین مدل‌های متن‌باز محلی (حسابداری فارسی + Vision OCR)</h2>
+      <div class="muted" style="margin-bottom:12px;">
+        مدل‌های GGUF با کرنل اسمبلی بهینه‌شده <span class="mono">llama.cpp (AVX2 / AVX-512 / NEON / CUDA)</span> یا پل خودکار Ollama
+      </div>
+      <div id="catalogGrid" class="grid"></div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h2>🧾 تست زنده OCR سریع رسید و پیامک بانکی (SIMD)</h2>
+        <textarea id="smsInput" rows="3" placeholder="متن پیامک بانکی را وارد کنید...">بانک سامان
+برداشت: ۴,۵۰۰,۰۰۰ ریال
+تاریخ: ۱۴۰۵/۰۹/۲۶
+مانده: ۱۸۵,۰۰۰,۰۰۰ ریال</textarea>
+        <div style="display:flex;gap:10px;align-items:center;margin-top:10px;">
+          <input type="file" id="imgInput" accept="image/*" />
+          <button onclick="runOcrTest()">استخراج هوشمند OCR</button>
+        </div>
+        <pre id="ocrOut">{ "status": "آماده تست رسید یا پیامک..." }</pre>
+      </div>
+
+      <div class="card">
+        <h2>⚖️ تست نگهبان تراز ۴۴ استاندارد حسابداری ایران</h2>
+        <div class="muted" style="margin-bottom:8px;">تست چت و کنترل قطعی تراز دوطرفه (استاندارد ۱ تا ۴۴ سازمان حسابرسی)</div>
+        <select id="edSelect" style="margin-bottom:8px;">
+          <option value="nero-corporate-cfo">نِرو شرکتی (۴۴ استاندارد ایران + ماده ۱۴۰)</option>
+          <option value="nero-business-ai">نِرو بیزینس (بازرگانی: استاندارد ۱، ۲، ۸، ۴۳)</option>
+          <option value="nero-freelance-ai">نِرو فریلنس (سبک و پروژه‌محور)</option>
+          <option value="nero-personal-ai">نِرو شخصی (ساده و روزمره)</option>
+        </select>
+        <input id="chatInput" value="برای ثبت پیش‌دریافت قرارداد ۱۰۰ میلیونی طبق استاندارد ۴۳ چه سندی بزنیم؟" />
+        <button style="margin-top:10px;" onclick="runChatTest()">ارسال به موتور محلی</button>
+        <pre id="chatOut">{ "status": "آماده پاسخ‌گویی..." }</pre>
+      </div>
+    </div>
+  </div>
+
+<script>
+async function refresh() {
+  const [hw, h, apps, cat] = await Promise.all([
+    fetch('/api/v1/hardware').then(r => r.json()),
+    fetch('/api/v1/health').then(r => r.json()),
+    fetch('/api/v1/apps-status').then(r => r.json()),
+    fetch('/api/v1/catalog').then(r => r.json()),
+  ]);
+  document.getElementById('simdBadge').textContent = hw.simd_backend;
+  document.getElementById('backendBadge').textContent = 'موتور فعال: ' + h.backend.active_backend;
+  document.getElementById('hwBox').innerHTML = `
+    <div>سیستم: <b class="mono">${hw.os}/${hw.arch}</b> (${hw.cpu_cores} هسته)</div>
+    <div>شتاب SIMD: <b class="mono" style="color:var(--emerald)">${hw.simd_backend}</b></div>
+    <div>حافظه رم: <b>${hw.total_ram_gb} GB</b> | گرافیک: <b>${hw.gpu_name ? hw.gpu_name + ' (' + hw.gpu_vram_gb + ' GB)' : 'CPU (AVX2/NEON)'}</b></div>
+    <div class="inset">${hw.recommendation_fa}</div>
+  `;
+  document.getElementById('appsBox').innerHTML = apps.map(a => `
+    <div class="inset" style="display:flex;justify-content:space-between;align-items:center;">
+      <span><b>${a.name_fa}</b> <span class="mono muted">(:${a.port})</span></span>
+      <span class="badge ${a.online ? 'badge-ok' : 'badge-warn'}">${a.online ? 'متصل و آنلاین' : 'خاموش'}</span>
+    </div>
+  `).join('');
+  document.getElementById('catalogGrid').innerHTML = cat.map(m => `
+    <div class="inset">
+      <div style="display:flex;justify-content:space-between;gap:6px;">
+        <b style="font-size:13px;">${m.display_name}</b>
+        <span class="badge ${m.installed ? 'badge-ok' : ''}">${m.installed ? 'نصب‌شده' : m.size_gb + ' GB'}</span>
+      </div>
+      <div class="muted" style="margin:6px 0;">${m.description_fa}</div>
+      <div class="mono muted" style="font-size:11px;margin-bottom:8px;">GGUF: ${m.quant} | Ollama: ${m.ollama_tag}</div>
+      <div style="display:flex;gap:8px;">
+        ${m.installed
+          ? `<button onclick="startModel('${m.id}')">اجرا روی llama.cpp</button>`
+          : `<button class="ghost" onclick="dlModel('${m.id}')">دانلود مستقیم GGUF</button>`}
+      </div>
+    </div>
+  `).join('');
+}
+
+async function dlModel(id) {
+  const r = await fetch('/api/v1/models/download', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({model_id:id}) }).then(x=>x.json());
+  alert(r.message || JSON.stringify(r));
+}
+
+async function startModel(id) {
+  const r = await fetch('/api/v1/runtime/start', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({model_id:id}) }).then(x=>x.json());
+  alert(r.message || r.error || JSON.stringify(r));
+  refresh();
+}
+
+async function runOcrTest() {
+  const file = document.getElementById('imgInput').files[0];
+  let image_base64 = null;
+  if (file) {
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    image_base64 = btoa(bin);
+  }
+  const r = await fetch('/v1/ocr/receipt', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ text: document.getElementById('smsInput').value, image_base64 })
+  }).then(x => x.json());
+  document.getElementById('ocrOut').textContent = JSON.stringify(r, null, 2);
+}
+
+async function runChatTest() {
+  const r = await fetch('/v1/chat/completions', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({
+      model: document.getElementById('edSelect').value,
+      messages: [{ role:'user', content: document.getElementById('chatInput').value }]
+    })
+  }).then(x => x.json());
+  document.getElementById('chatOut').textContent = JSON.stringify(r, null, 2);
+}
+
+refresh();
+</script>
+</body>
+</html>

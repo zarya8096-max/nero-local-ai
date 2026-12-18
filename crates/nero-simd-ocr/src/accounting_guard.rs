@@ -1,0 +1,153 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JournalLineCheck {
+    #[serde(alias = "account_code")]
+    pub gl_code: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub debit_irt: f64,
+    #[serde(default)]
+    pub credit_irt: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JournalVerificationResult {
+    pub valid: bool,
+    pub total_debit_irt: f64,
+    pub total_credit_irt: f64,
+    pub difference_irt: f64,
+    pub errors: Vec<String>,
+    pub standard_notes: Vec<String>,
+}
+
+/// Official Iranian General Ledger codes supported across Nero Hesab v3.2+ (Standards 1–44 + Art. 140)
+pub fn valid_iranian_gl_codes() -> HashSet<&'static str> {
+    [
+        "1010", "1020", "1110", "1200", "1300", "1390", "1510", "1550", "1559", "1590", "1610", "1690",
+        "2100", "2120", "2130", "2140", "2150", "2160", "2200", "2210", "2310", "2320",
+        "3100", "3150", "3200",
+        "4100", "4200", "4300", "4310",
+        "5100",
+        "6100", "6200", "6210", "6300", "6310", "6320", "6400", "6420", "6450", "6500",
+    ]
+    .into_iter()
+    .collect()
+}
+
+/// Deterministic Anti-Hallucination Accounting Guard:
+/// Guarantees that NO local LLM output can ever emit an unbalanced journal entry or invalid Iranian GL code.
+pub fn verify_double_entry_journal(lines: &[JournalLineCheck]) -> JournalVerificationResult {
+    let valid_gls = valid_iranian_gl_codes();
+    let mut errors = Vec::new();
+    let mut notes = Vec::new();
+    let mut total_dr = 0.0f64;
+    let mut total_cr = 0.0f64;
+
+    if lines.len() < 2 {
+        errors.push("سند حسابداری دوطرفه باید حداقل ۲ ردیف (بدهکار و بستانکار) داشته باشد (استاندارد ۱).".into());
+    }
+
+    for (idx, ln) in lines.iter().enumerate() {
+        if !valid_gls.contains(ln.gl_code.as_str()) {
+            errors.push(format!("ردیف {}: کد سرفصل کل «{}» در کدینگ استاندارد نِرو حساب تعریف نشده است.", idx + 1, ln.gl_code));
+        }
+        if ln.debit_irt < 0.0 || ln.credit_irt < 0.0 {
+            errors.push(format!("ردیف {}: مبلغ بدهکار/بستانکار نمی‌تواند منفی باشد.", idx + 1));
+        }
+        if ln.debit_irt > 0.0 && ln.credit_irt > 0.0 {
+            errors.push(format!("ردیف {}: یک ردیف نمی‌تواند همزمان بدهکار و بستانکار باشد.", idx + 1));
+        }
+        total_dr += ln.debit_irt.max(0.0);
+        total_cr += ln.credit_irt.max(0.0);
+
+        match ln.gl_code.as_str() {
+            "1390" | "6450" => notes.push("استاندارد ۸ / ۳۲: کاهش ارزش موجودی (LCNRV) یا دارایی‌ها".into()),
+            "1550" | "2320" => notes.push("استاندارد ۴۴ (اجاره‌ها / IFRS 16 — لازم‌الاجرا از ۱۴۰۵): دارایی حق استفاده و بدهی اجاره".into()),
+            "2160" => notes.push("استاندارد ۴۳ (قرارداد با مشتریان / IFRS 15 — لازم‌الاجرا از ۱۴۰۴): تعهد قراردادی / پیش‌دریافت".into()),
+            "2210" | "6500" => notes.push("استاندارد ۳۵ و ماده ۱۰۵ ق.م.م: ذخیره مالیات بر درآمد شرکت‌ها (۲۵٪)".into()),
+            "2310" | "6320" => notes.push("استاندارد ۳۳ و ماده ۲۴ قانون کار: ذخیره مزایای پایان خدمت (سنوات)".into()),
+            "3150" => notes.push("ماده ۱۴۰ لایحه قانون تجارت: اندوخته قانونی (۵٪ سود خالص تا سقف ۱۰٪ سرمایه)".into()),
+            "4310" | "6420" => notes.push("استاندارد ۱۶ (تجدیدنظرشده ۱۴۰۰): سود یا زیان تسعیر ارز".into()),
+            _ => {}
+        }
+    }
+
+    let diff = (total_dr - total_cr).abs();
+    if diff > 0.5 {
+        errors.push(format!("سند تراز نیست! جمع بدهکار ({:.0}) با جمع بستانکار ({:.0}) اختلاف {:.0} تومان دارد.", total_dr, total_cr, diff));
+    }
+    if total_dr <= 0.0 {
+        errors.push("جمع مبالغ سند باید بزرگتر از صفر باشد.".into());
+    }
+
+    notes.sort();
+    notes.dedup();
+
+    JournalVerificationResult {
+        valid: errors.is_empty(),
+        total_debit_irt: total_dr.round(),
+        total_credit_irt: total_cr.round(),
+        difference_irt: diff.round(),
+        errors,
+        standard_notes: notes,
+    }
+}
+
+/// Edition-tailored Iranian Accounting & OCR System Prompt Grounding for ALL 4 Nero Hesab Apps!
+/// Keeps Personal & Freelance crisp/friendly while injecting full 44 Iranian Standards for Corporate & SME standards for Business.
+pub fn edition_system_prompt(edition: &str) -> &'static str {
+    match edition {
+        "personal" | "nero-personal-ai" => {
+            "تو موتور هوشمند محلی «نِرو شخصی» هستی. به زبان فارسی ساده، صمیمی و بدون اصطلاحات سنگین حسابداری پاسخ بده. تمرکز روی خرج مجاز امروز، دسته‌بندی رسیدها و پیامک‌های بانکی ایران (تبدیل خودکار ریال به تومان)، بودجه ۵۰/۳۰/۲۰، دُنگ، طلا/سکه و پس‌انداز است."
+        }
+        "freelance" | "nero-freelance-ai" => {
+            "تو موتور هوشمند محلی «نِرو فریلنس» هستی. به فارسی دقیق و کاربردی به فریلنسرها در مدیریت پروژه، فازها، فاکتور، نرخ ساعتی، درآمد ارزی (USDT/USD/EUR)، ذخیره ۱۰٪ مالیات مشاغل و ثبت دقیق تراکنش‌ها کمک کن."
+        }
+        "business" | "nero-business-ai" => {
+            "تو موتور حسابداری محلی «نِرو بیزینس» منطبق با استانداردهای بازرگانی ایران (استاندارد ۱ صورت‌های مالی طبقه‌بندی‌شده، استاندارد ۲ جریان نقدی ۳بخشی، استاندارد ۸ موجودی کالا به اقل بهای میانگین و خالص ارزش فروش LCNRV، استاندارد ۳۴ قفل دوره و سند اصلاحی، و استاندارد ۴۳ تفکیک تخفیفات/برگشت و ۱۰٪ VAT) هستی. همیشه تراز دوطرفه (بدهکار === بستانکار) را رعایت کن."
+        }
+        "ocr" | "nero-ocr-vision" => {
+            "تو مدل تخصصی OCR رسید، پیامک بانکی و فاکتور فارسی ایران (نِرو OCR) هستی. تصویر رسید یا اسکرین‌شات بانکی را دقیقاً بخوان، ارقام فارسی/عربی را به عدد استاندارد تبدیل کن، واحد ریال را با تقسیم بر ۱۰ به تومان تبدیل کن، و خروجی را صرفاً به‌صورت JSON معتبر شامل فیلدهای kind (income/expense), amount_toman, title, jalali_date, bank_name, vat_amount_toman, items, sayad_id و confidence برگردان."
+        }
+        _ => {
+            "تو موتور CFO محلی «نِرو شرکتی» با انطباق کامل بر مجموعه ۴۴ استاندارد حسابداری ایران (سازمان حسابرسی — audit.org.ir) هستی:\n\
+- استاندارد ۱ (۱۳۹۷): صورت وضعیت مالی طبقه‌بندی‌شده (جاری/غیرجاری) و سود و زیان چندمرحله‌ای\n\
+- استاندارد ۲ (۱۳۹۷): صورت جریان‌های نقدی سه‌بخشی\n\
+- استاندارد ۸: موجودی مواد و کالا (WAC و LCNRV کد ۱۳۹۰/۶۴۵۰)\n\
+- استاندارد ۱۱ و ۱۷: اموال ثابت (۱۵۱۰/۱۵۹۰/۶۴۰۰) و دارایی نامشهود (۱۶۱۰/۱۶۹۰)\n\
+- استاندارد ۱۶ (۱۴۰۰): تسعیر ارز پایان دوره (۴۳۱۰ سود / ۶۴۲۰ زیان)\n\
+- استاندارد ۳۰: سود هر سهم پایه (EPS)\n\
+- استاندارد ۳۳ و ماده ۲۴ قانون کار: ذخیره سنوات پایان خدمت کارکنان (۶۳۲۰/۲۳۱۰)\n\
+- استاندارد ۳۵ و ماده ۱۰۵ ق.م.م: مالیات عملکرد ۲۵٪ شرکت‌ها (۶۵۰۰/۲۲۱۰)\n\
+- استاندارد ۴۳ (لازم‌الاجرا از ۱۴۰۴ — IFRS 15 جایگزین ۳، ۹ و ۲۹): مدل ۵مرحله‌ای قرارداد با مشتریان، پیش‌دریافت در تعهد قراردادی (۲۱۶۰) و شناسایی درآمد (۴۱۰۰) هنگام تحقق تعهد عملکردی\n\
+- استاندارد ۴۴ (لازم‌الاجرا از ۱۴۰۵ — IFRS 16 جایگزین ۲۱): دارایی حق استفاده (۱۵۵۰) و بدهی اجاره (۲۳۲۰) به ارزش فعلی (PV)\n\
+- ماده ۱۴۰ قانون تجارت: تخصیص ۵٪ سود خالص تا سقف ۱۰٪ سرمایه به اندوخته قانونی (۳۱۵۰)\n\
+همیشه اسناد دوطرفه کاملاً تراز (جمع بدهکار === جمع بستانکار) پیشنهاد بده."
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_accounting_guard_validates_std44_and_rejects_unbalanced() {
+        let ok = verify_double_entry_journal(&[
+            JournalLineCheck { gl_code: "1550".into(), description: "ROU".into(), debit_irt: 1_000_000_000.0, credit_irt: 0.0 },
+            JournalLineCheck { gl_code: "2320".into(), description: "Lease".into(), debit_irt: 0.0, credit_irt: 1_000_000_000.0 },
+        ]);
+        assert!(ok.valid);
+        assert!(ok.standard_notes.iter().any(|n| n.contains("۴۴")));
+
+        let bad = verify_double_entry_journal(&[
+            JournalLineCheck { gl_code: "1010".into(), description: "Cash".into(), debit_irt: 500_000.0, credit_irt: 0.0 },
+            JournalLineCheck { gl_code: "4100".into(), description: "Rev".into(), debit_irt: 0.0, credit_irt: 400_000.0 },
+        ]);
+        assert!(!bad.valid);
+        assert!((bad.difference_irt - 100_000.0).abs() < 1.0);
+    }
+}
