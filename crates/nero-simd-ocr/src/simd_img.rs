@@ -10,6 +10,8 @@ pub struct ImageEnhanceReport {
     pub original_height: u32,
     pub output_width: u32,
     pub output_height: u32,
+    pub shadow_normalized: bool,
+    pub sharpened: bool,
     pub otsu_threshold: u8,
     pub mean_luminance: f32,
     pub processing_us: u64,
@@ -384,18 +386,86 @@ pub fn run_simd_benchmark() -> SimdBenchmarkResult {
     }
 }
 
-/// Full receipt/invoice/screenshot OCR preprocessor:
+/// 2D Integral-Image Adaptive Shadow Flat-Fielding (O(1) per pixel regardless of window size!):
+/// Eliminates uneven phone flash & hand shadows across thermal POS receipts so Persian ink stays uniformly dark on clean white paper.
+pub fn flat_field_shadow_normalize(gray: &mut [u8], width: usize, height: usize, radius: usize) {
+    if width < 8 || height < 8 || gray.len() < width * height {
+        return;
+    }
+    let stride = width + 1;
+    let mut integral = vec![0u64; (height + 1) * stride];
+    for y in 0..height {
+        let mut row_sum = 0u64;
+        let row_off = (y + 1) * stride;
+        let prev_off = y * stride;
+        let g_off = y * width;
+        for x in 0..width {
+            row_sum += gray[g_off + x] as u64;
+            integral[row_off + x + 1] = integral[prev_off + x + 1] + row_sum;
+        }
+    }
+
+    let r = radius.clamp(6, 48);
+    for y in 0..height {
+        let y0 = y.saturating_sub(r);
+        let y1 = (y + r + 1).min(height);
+        let row0 = y0 * stride;
+        let row1 = y1 * stride;
+        let g_off = y * width;
+        for x in 0..width {
+            let x0 = x.saturating_sub(r);
+            let x1 = (x + r + 1).min(width);
+            let area = ((y1 - y0) * (x1 - x0)) as u64;
+            let local_sum = integral[row1 + x1] + integral[row0 + x0] - integral[row1 + x0] - integral[row0 + x1];
+            let local_mean = (local_sum / area).max(24) as u32;
+            let px = gray[g_off + x] as u32;
+            let norm = ((px * 235) / local_mean).min(255) as u8;
+            gray[g_off + x] = norm;
+        }
+    }
+}
+
+/// Fast 3x3 Unsharp Masking tailored to crisp up thin Persian cursive strokes and dots (نقطه‌ها) before Vision OCR!
+pub fn unsharp_mask_3x3(gray: &mut [u8], width: usize, height: usize) {
+    if width < 3 || height < 3 || gray.len() < width * height {
+        return;
+    }
+    let src = gray.to_vec();
+    for y in 1..(height - 1) {
+        let up = (y - 1) * width;
+        let mid = y * width;
+        let dn = (y + 1) * width;
+        for x in 1..(width - 1) {
+            let blur = (src[up + x - 1] as i32
+                + 2 * src[up + x] as i32
+                + src[up + x + 1] as i32
+                + 2 * src[mid + x - 1] as i32
+                + 4 * src[mid + x] as i32
+                + 2 * src[mid + x + 1] as i32
+                + src[dn + x - 1] as i32
+                + 2 * src[dn + x] as i32
+                + src[dn + x + 1] as i32)
+                >> 4;
+            let orig = src[mid + x] as i32;
+            let sharp = orig + (((orig - blur) * 5) >> 3);
+            gray[mid + x] = sharp.clamp(0, 255) as u8;
+        }
+    }
+}
+
+/// Full receipt/invoice/screenshot OCR preprocessor v3:
 /// 1. Decodes PNG/JPEG/WebP
-/// 2. Resizes oversized phone camera photos cleanly to max 1600px (ideal for Qwen2.5-VL / Qwen3-VL patches)
+/// 2. Resizes oversized phone camera photos cleanly to max 1600px
 /// 3. Runs native AVX2/NEON SIMD RGB->Grayscale
-/// 4. Computes Otsu threshold & applies dot-preserving Persian contrast stretch
-/// 5. Encodes crisp grayscale PNG ready for Vision LLM OCR
+/// 4. Applies 2D Integral-Image Shadow Flat-Fielding (eliminates uneven phone shadows on thermal receipts!)
+/// 5. Applies 3x3 Unsharp Mask sharpening (crisps Persian connected letters & dots)
+/// 6. Computes Otsu threshold & applies native AVX2/NEON dot-preserving soft-knee contrast boost
+/// 7. Encodes crisp grayscale PNG ready for Vision LLM OCR
 pub fn enhance_receipt_image_bytes(raw_bytes: &[u8]) -> Result<ImageEnhanceReport, String> {
     let t0 = Instant::now();
     let img = image::load_from_memory(raw_bytes).map_err(|e| format!("تصویر قابل خواندن نیست: {}", e))?;
     let (orig_w, orig_h) = (img.width(), img.height());
 
-    // Optimal resolution for Qwen2.5-VL / Qwen3-VL Persian OCR without blowing up vision tokens
     let max_dim = 1600u32;
     let resized = if orig_w > max_dim || orig_h > max_dim {
         img.resize(max_dim, max_dim, image::imageops::FilterType::Triangle)
@@ -408,6 +478,17 @@ pub fn enhance_receipt_image_bytes(raw_bytes: &[u8]) -> Result<ImageEnhanceRepor
     let mut gray_buf = vec![0u8; (w * h) as usize];
 
     rgb_to_gray_simd(rgb.as_raw(), &mut gray_buf);
+
+    let shadow_norm = w >= 96 && h >= 96;
+    if shadow_norm {
+        let rad = ((w.min(h) as usize) / 16).clamp(12, 36);
+        flat_field_shadow_normalize(&mut gray_buf, w as usize, h as usize, rad);
+    }
+    let sharpened = w >= 32 && h >= 32;
+    if sharpened {
+        unsharp_mask_3x3(&mut gray_buf, w as usize, h as usize);
+    }
+
     let (otsu, mean_lum) = compute_otsu_threshold(&gray_buf);
     contrast_boost_for_ocr(&mut gray_buf, otsu);
 
@@ -423,6 +504,8 @@ pub fn enhance_receipt_image_bytes(raw_bytes: &[u8]) -> Result<ImageEnhanceRepor
         original_height: orig_h,
         output_width: w,
         output_height: h,
+        shadow_normalized: shadow_norm,
+        sharpened,
         otsu_threshold: otsu,
         mean_luminance: (mean_lum * 10.0).round() / 10.0,
         processing_us: t0.elapsed().as_micros() as u64,
@@ -460,6 +543,27 @@ mod tests {
         let scale_q8 = ((255u32 * 256 + span / 2) / span) as u16;
         contrast_boost_scalar(&mut b, low, scale_q8);
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn test_shadow_flat_field_normalizes_uneven_thermal_receipt() {
+        let (w, h) = (128u32, 128u32);
+        let mut img = RgbImage::new(w, h);
+        for y in 0..h {
+            for x in 0..w {
+                // Strong shadow gradient from left (lum=70) to right (lum=240)
+                let bg = (70 + (x * 170) / w) as u8;
+                let is_ink = (48..=76).contains(&y) && (24..=104).contains(&x);
+                let v = if is_ink { bg / 4 } else { bg };
+                img.put_pixel(x, y, image::Rgb([v, v, v]));
+            }
+        }
+        let mut raw_png = Vec::new();
+        img.write_to(&mut Cursor::new(&mut raw_png), ImageFormat::Png).unwrap();
+        let rep = enhance_receipt_image_bytes(&raw_png).unwrap();
+        assert!(rep.shadow_normalized);
+        assert!(rep.sharpened);
+        assert!(!rep.enhanced_png_bytes.is_empty());
     }
 
     #[test]

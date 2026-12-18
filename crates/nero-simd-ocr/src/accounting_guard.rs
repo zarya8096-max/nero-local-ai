@@ -23,11 +23,11 @@ pub struct JournalVerificationResult {
     pub standard_notes: Vec<String>,
 }
 
-/// Official Iranian General Ledger codes supported across Nero Hesab v3.2+ (Standards 1–44 + Art. 140)
+/// Official Iranian General Ledger codes supported across Nero Hesab v3.2+ (Standards 1–44 + Art. 140 + DTA/DTL + Contractor Retentions)
 pub fn valid_iranian_gl_codes() -> HashSet<&'static str> {
     [
-        "1010", "1020", "1110", "1200", "1300", "1390", "1510", "1550", "1559", "1590", "1610", "1690",
-        "2100", "2120", "2130", "2140", "2150", "2160", "2200", "2210", "2310", "2320",
+        "1010", "1020", "1110", "1200", "1300", "1390", "1510", "1550", "1559", "1590", "1610", "1650", "1690",
+        "2100", "2120", "2130", "2140", "2150", "2160", "2170", "2180", "2190", "2200", "2210", "2310", "2320", "2350",
         "3100", "3150", "3200",
         "4100", "4200", "4300", "4310",
         "5100",
@@ -130,9 +130,112 @@ pub fn edition_system_prompt(edition: &str) -> &'static str {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FormalAuditReport {
+    pub passed: bool,
+    pub issues: Vec<String>,
+    pub verified_journals: usize,
+    pub correction_prompt_fa: Option<String>,
+}
+
+/// System-2 Formal Critic: scans any local LLM response for embedded JSON double-entry journals
+/// and Iranian 44-Standards semantic invariants (Std 43 contract liability, Std 44 lease ROU).
+/// Generates an actionable formal counterexample prompt if ANY flaw is found so the server auto-repairs it!
+pub fn audit_llm_accounting_response(response_text: &str, user_prompt: &str) -> FormalAuditReport {
+    let mut issues = Vec::new();
+    let mut verified_journals = 0usize;
+
+    // 1. Scan balanced JSON arrays `[ ... ]` inside LLM output that contain `"gl_code"` / `"account_code"`
+    let bytes = response_text.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'[' {
+            let mut depth = 0i32;
+            let mut j = i;
+            while j < bytes.len() {
+                if bytes[j] == b'[' {
+                    depth += 1;
+                } else if bytes[j] == b']' {
+                    depth -= 1;
+                    if depth == 0 {
+                        let candidate = &response_text[i..=j];
+                        if candidate.contains("gl_code") || candidate.contains("account_code") {
+                            if let Ok(lines) = serde_json::from_str::<Vec<JournalLineCheck>>(candidate) {
+                                verified_journals += 1;
+                                let res = verify_double_entry_journal(&lines);
+                                if !res.valid {
+                                    issues.extend(res.errors);
+                                }
+                            }
+                        }
+                        break;
+                    }
+                }
+                j += 1;
+            }
+        }
+        i += 1;
+    }
+
+    // 2. Semantic Invariant Check — Standard 43 (IFRS 15) Customer Advances
+    let asks_advance = user_prompt.contains("پیش‌دریافت") || user_prompt.contains("پیش دریافت");
+    if asks_advance
+        && response_text.contains("4100")
+        && !response_text.contains("2160")
+        && !response_text.contains("بدهی قراردادی")
+        && !response_text.contains("تعهد قراردادی")
+    {
+        issues.push(
+            "نقض استاندارد ۴۳ ایران (IFRS 15): پیش‌دریافت از مشتری پیش از تحقق تعهد عملکردی نباید مستقیماً به درآمد (۴۱۰۰) بستانکار شود؛ باید به حساب تعهد قراردادی/پیش‌دریافت (۲۱۶۰) بستانکار شود."
+                .to_string(),
+        );
+    }
+
+    // 3. Semantic Invariant Check — Standard 44 (IFRS 16 effective 1405) vs superseded Standard 21
+    let asks_std44 = user_prompt.contains("استاندارد ۴۴") || user_prompt.contains("استاندارد 44") || user_prompt.contains("IFRS 16");
+    if asks_std44
+        && (response_text.contains("1550") || response_text.contains("۲۳۲۰") || response_text.contains("حق استفاده"))
+            == false
+    {
+        issues.push(
+            "نقض استاندارد ۴۴ ایران (اجاره‌ها — لازم‌الاجرا از ۱۴۰۵، جایگزین استاندارد ۲۱): باید شناسایی دارایی حق استفاده (۱۵۵۰) و بدهی اجاره (۲۳۲۰) به ارزش فعلی (PV) قید شود."
+                .to_string(),
+        );
+    }
+
+    let correction_prompt_fa = if issues.is_empty() {
+        None
+    } else {
+        Some(format!(
+            "[NERO_FORMAL_CRITIC_REJECTION]\nپاسخ قبلی شما خطاهای حسابداری زیر را داشت و توسط ناظر رسمی نِرو رد شد:\n- {}\nلطفاً تمام محاسبات و سند JSON را فوراً اصلاح کن تا جمع بدهکار دقیقاً مساوی جمع بستانکار شود و با ۴۴ استاندارد رسمی ایران منطبق باشد.",
+            issues.join("\n- ")
+        ))
+    };
+
+    FormalAuditReport {
+        passed: issues.is_empty(),
+        issues,
+        verified_journals,
+        correction_prompt_fa,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_formal_critic_catches_unbalanced_json_and_std43_violation() {
+        let bad_llm = "سند پیشنهادی:\n```json\n[{\"gl_code\":\"1550\",\"debit_irt\":100000000,\"credit_irt\":0},{\"gl_code\":\"2320\",\"debit_irt\":0,\"credit_irt\":80000000}]\n```";
+        let audit = audit_llm_accounting_response(bad_llm, "سند اجاره");
+        assert!(!audit.passed);
+        assert_eq!(audit.verified_journals, 1);
+        assert!(audit.correction_prompt_fa.is_some());
+
+        let bad_adv = "برای ثبت پیش‌دریافت مشتری مستقیماً کد 1010 بدهکار و 4100 بستانکار کنید.";
+        let audit2 = audit_llm_accounting_response(bad_adv, "ثبت پیش‌دریافت مشتری");
+        assert!(!audit2.passed);
+    }
 
     #[test]
     fn test_accounting_guard_validates_std44_and_rejects_unbalanced() {

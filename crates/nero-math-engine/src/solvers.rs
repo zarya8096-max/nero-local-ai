@@ -813,6 +813,508 @@ pub fn solve_breakeven(
     )
 }
 
+/// 10. Exact Iranian Labor Law Year-End Eidi (عیدی ۶۰ روز با سقف قانونی ۹۰ روز حداقل مزد), Severance (سنوات — ماده ۲۴), & Unused Leave Buyout
+pub fn solve_iran_eidi_and_severance(
+    monthly_base_wage_irt: f64,
+    working_days_in_year: u32,
+    years_worked: f64,
+    unused_leave_days: f64,
+    min_monthly_wage_irt: Option<f64>,
+) -> SolvedAccountingResult {
+    // 1405 default base statutory monthly wage baseline ~ 10,390,000 IRT (configurable)
+    let min_wage = min_monthly_wage_irt.unwrap_or(10_390_000.0);
+    let cap_full_year = (min_wage * 3.0).round(); // Maximum legal Eidi = 3x monthly statutory base wage
+    let floor_full_year = (min_wage * 2.0).round(); // Minimum = 2x monthly statutory base wage
+    let days = (working_days_in_year.min(365)) as f64;
+    let raw_full_year_eidi = (monthly_base_wage_irt * 2.0).clamp(floor_full_year, cap_full_year);
+    let gross_eidi = (raw_full_year_eidi * (days / 365.0)).round();
+
+    // Eidi Tax Exemption (Art. 91 Direct Tax Law): annual exemption equal to 1 monthly tax-exempt threshold (~24M IRT in 1405)
+    let eidi_tax_exempt = 24_000_000.0;
+    let eidi_tax = ((gross_eidi - eidi_tax_exempt).max(0.0) * 0.10).round();
+    let net_eidi = (gross_eidi - eidi_tax).round();
+
+    // Art. 24 Labor Law / Std 33: 1 month last base wage per year (100% tax-exempt!)
+    let severance = (monthly_base_wage_irt * years_worked.max(0.0)).round();
+    // Unused leave buyout: (monthly_base_wage / 30) * days (up to 9 days/year statutory)
+    let leave_buyout = ((monthly_base_wage_irt / 30.0) * unused_leave_days.max(0.0)).round();
+    let total_net_payable = (net_eidi + severance + leave_buyout).round();
+
+    let mut lines = Vec::new();
+    if gross_eidi + leave_buyout > 0.0 {
+        lines.push(JournalLineCheck {
+            gl_code: "6300".into(),
+            description: format!("هزینه عیدی و پاداش ({} روز) و بازخرید مرخصی", working_days_in_year),
+            debit_irt: gross_eidi + leave_buyout,
+            credit_irt: 0.0,
+        });
+    }
+    if severance > 0.0 {
+        lines.push(JournalLineCheck {
+            gl_code: "6320".into(),
+            description: format!("هزینه/تسویه مزایای پایان خدمت — سنوات ({:.2} سال — ماده ۲۴ قانون کار)", years_worked),
+            debit_irt: severance,
+            credit_irt: 0.0,
+        });
+    }
+    if eidi_tax > 0.0 {
+        lines.push(JournalLineCheck {
+            gl_code: "2130".into(),
+            description: "مالیات تکلیفی عیدی (مازاد معافیت ۲۴ میلیونی ماده ۹۱ ق.م.م)".into(),
+            debit_irt: 0.0,
+            credit_irt: eidi_tax,
+        });
+    }
+    lines.push(JournalLineCheck {
+        gl_code: "1010".into(),
+        description: "پرداخت خالص عیدی، سنوات و مرخصی به پرسنل".into(),
+        debit_irt: 0.0,
+        credit_irt: total_net_payable,
+    });
+
+    let summary_fa = format!(
+        "🎁 **محاسبه دقیق عیدی، سنوات پایان خدمت (ماده ۲۴) و بازخرید مرخصی (قانون کار ایران)**\n\
+         • مزد مبنای ماهانه: **{} تومان** | کارکرد سال جاری: **{} روز** | سابقه کل: **{:.2} سال**\n\
+         • سقف قانونی عیدی سال کامل (۳ برابر پایه وزارت کار): **{} تومان**\n\
+         • عیدی ناخالص ({} روز): **{} تومان** | مالیات عیدی: **{} تومان** | ✅ **عیدی خالص:** **{} تومان**\n\
+         • ✅ **سنوات پایان خدمت (معاف از مالیات و بیمه):** **{} تومان**\n\
+         • بازخرید {:.1} روز مرخصی استفاده‌نشده: **{} تومان**\n\
+         • 💰 **جمع خالص قابل پرداخت:** **{} تومان**",
+        format_number_f64(monthly_base_wage_irt),
+        working_days_in_year,
+        years_worked,
+        format_number_f64(cap_full_year),
+        working_days_in_year,
+        format_number_f64(gross_eidi),
+        format_number_f64(eidi_tax),
+        format_number_f64(net_eidi),
+        format_number_f64(severance),
+        unused_leave_days,
+        format_number_f64(leave_buyout),
+        format_number_f64(total_net_payable),
+    );
+
+    finalize_with_journal(
+        "iran_eidi_severance",
+        summary_fa,
+        serde_json::json!({
+            "gross_eidi_irt": gross_eidi,
+            "eidi_tax_irt": eidi_tax,
+            "net_eidi_irt": net_eidi,
+            "eidi_cap_irt": cap_full_year,
+            "severance_irt": severance,
+            "leave_buyout_irt": leave_buyout,
+            "total_net_payable_irt": total_net_payable
+        }),
+        lines,
+    )
+}
+
+/// 11. Exact Iranian Contractor Progress Invoice (`صورت‌وضعیت پیمانکاری`):
+/// VAT + 10% Performance Retention (`سپرده حسن انجام کار — 2180`) + 5% Art. 38 SSO Retention (`سپرده بیمه — 2190`)!
+pub fn solve_contractor_invoice_iran(
+    gross_amount_irt: f64,
+    vat_rate_pct: Option<f64>,
+    retention_pct: Option<f64>,
+    sso_withhold_pct: Option<f64>,
+) -> SolvedAccountingResult {
+    let vr = vat_rate_pct.unwrap_or(10.0);
+    let rr = retention_pct.unwrap_or(10.0);
+    let sr = sso_withhold_pct.unwrap_or(5.0);
+
+    let gross = gross_amount_irt.round();
+    let vat = (gross * (vr / 100.0)).round();
+    let retention = (gross * (rr / 100.0)).round();
+    let sso_withhold = (gross * (sr / 100.0)).round();
+    let total_with_vat = (gross + vat).round();
+    let net_payable = (total_with_vat - retention - sso_withhold).round();
+
+    let lines = vec![
+        JournalLineCheck {
+            gl_code: "6100".into(),
+            description: "هزینه / دارایی در جریان پیمانکاری (صورت‌وضعیت ناخالص)".into(),
+            debit_irt: gross,
+            credit_irt: 0.0,
+        },
+        JournalLineCheck {
+            gl_code: "1200".into(),
+            description: format!("اعتبار مالیات بر ارزش افزوده خرید / پیمانکاری ({:.1}٪)", vr),
+            debit_irt: vat,
+            credit_irt: 0.0,
+        },
+        JournalLineCheck {
+            gl_code: "2180".into(),
+            description: format!("سپرده حسن انجام کار پیمانکار ({:.1}٪ ناخالص)", rr),
+            debit_irt: 0.0,
+            credit_irt: retention,
+        },
+        JournalLineCheck {
+            gl_code: "2190".into(),
+            description: format!("سپرده بیمه تأمین اجتماعی ماده ۳۸ ({:.1}٪ ناخالص)", sr),
+            debit_irt: 0.0,
+            credit_irt: sso_withhold,
+        },
+        JournalLineCheck {
+            gl_code: "1010".into(),
+            description: "پرداخت خالص صورت‌وضعیت به پیمانکار".into(),
+            debit_irt: 0.0,
+            credit_irt: net_payable,
+        },
+    ];
+
+    let summary_fa = format!(
+        "🏗️ **محاسبه دقیق کسورات و خالص صورت‌وضعیت پیمانکاری ایران (ماده ۳۸ تأمین اجتماعی)**\n\
+         • مبلغ ناخالص کارکرد صورت‌وضعیت: **{} تومان**\n\
+         • (+) مالیات بر ارزش افزوده ({:.1}٪): **{} تومان** ← جمع با ارزش افزوده: **{} تومان**\n\
+         • (-) کسور سپرده حسن انجام کار ({:.1}٪ — کد ۲۱۸۰): **{} تومان**\n\
+         • (-) کسور سپرده بیمه ماده ۳۸ ({:.1}٪ — کد ۲۱۹۰): **{} تومان** *(تبصره: آزادسازی پس از ارائه مفاصاحساب بیمه ۷.۸٪ مکانیکی / ۱۶.۶۷٪ غیرمکانیکی)*\n\
+         • ✅ **خالص قابل پرداخت نقدی به پیمانکار:** **{} تومان**\n\n\
+         📒 **سند حسابداری کارفرما (۱۰۰٪ تراز):**\n\
+         • بدهکار ۶۱۰۰ (کارکرد): {} | بدهکار ۱۲۰۰ (ارزش افزوده خرید): {}\n\
+         • بستانکار ۲۱۸۰ (حسن انجام کار): {} | بستانکار ۲۱۹۰ (سپرده بیمه): {} | بستانکار ۱۰۱۰ (پرداختی خالص): {}",
+        format_number_f64(gross),
+        vr,
+        format_number_f64(vat),
+        format_number_f64(total_with_vat),
+        rr,
+        format_number_f64(retention),
+        sr,
+        format_number_f64(sso_withhold),
+        format_number_f64(net_payable),
+        format_number_f64(gross),
+        format_number_f64(vat),
+        format_number_f64(retention),
+        format_number_f64(sso_withhold),
+        format_number_f64(net_payable),
+    );
+
+    finalize_with_journal(
+        "iran_contractor_invoice",
+        summary_fa,
+        serde_json::json!({
+            "gross_irt": gross,
+            "vat_irt": vat,
+            "total_with_vat_irt": total_with_vat,
+            "retention_irt": retention,
+            "sso_withhold_5pct_irt": sso_withhold,
+            "net_payable_irt": net_payable
+        }),
+        lines,
+    )
+}
+
+/// 12. Exact Standard 35 (IAS 12) Book-to-Tax Reconciliation + Deferred Tax Asset (1650) & Liability (2350)
+pub fn solve_deferred_tax_std35(
+    accounting_profit_irt: f64,
+    permanent_disallowances_irt: f64,
+    tax_exempt_income_irt: f64,
+    deductible_temp_diff_irt: f64,
+    taxable_temp_diff_irt: f64,
+    tax_rate_pct: Option<f64>,
+) -> SolvedAccountingResult {
+    let rate_pct = tax_rate_pct.unwrap_or(25.0);
+    let r = rate_pct / 100.0;
+    let taxable_income = (accounting_profit_irt + permanent_disallowances_irt - tax_exempt_income_irt
+        + deductible_temp_diff_irt
+        - taxable_temp_diff_irt)
+        .max(0.0)
+        .round();
+    let current_tax = (taxable_income * r).round();
+    let dta = (deductible_temp_diff_irt.max(0.0) * r).round();
+    let dtl = (taxable_temp_diff_irt.max(0.0) * r).round();
+    let net_tax_expense = (current_tax + dtl - dta).round();
+    let etr = if accounting_profit_irt > 1.0 {
+        (net_tax_expense / accounting_profit_irt) * 100.0
+    } else {
+        0.0
+    };
+
+    let mut lines = Vec::new();
+    let total_dr = current_tax + dtl;
+    let total_cr = current_tax + dtl;
+    let _ = (total_dr, total_cr);
+    // Clean two-block journal: Current Tax (`6500 / 2150`) + Net Deferred Tax (`1650 / 2350 / 6500`)
+    if current_tax > 0.0 {
+        lines.push(JournalLineCheck {
+            gl_code: "6500".into(),
+            description: format!("هزینه مالیات بر درآمد جاری ({:.0}٪ درآمد مشمول مالیات)", rate_pct),
+            debit_irt: current_tax,
+            credit_irt: 0.0,
+        });
+        lines.push(JournalLineCheck {
+            gl_code: "2150".into(),
+            description: "مالیات بر درآمد پرداختنی (ماده ۱۰۵)".into(),
+            debit_irt: 0.0,
+            credit_irt: current_tax,
+        });
+    }
+    if dta > 0.0 {
+        lines.push(JournalLineCheck {
+            gl_code: "1650".into(),
+            description: "دارایی مالیاتی انتقالی (تفاوت موقتی کاهنده — استاندارد ۳۵)".into(),
+            debit_irt: dta,
+            credit_irt: 0.0,
+        });
+        lines.push(JournalLineCheck {
+            gl_code: "6500".into(),
+            description: "تعدیل کاهشی هزینه مالیات از محل DTA".into(),
+            debit_irt: 0.0,
+            credit_irt: dta,
+        });
+    }
+    if dtl > 0.0 {
+        lines.push(JournalLineCheck {
+            gl_code: "6500".into(),
+            description: "هزینه مالیات انتقالی (تفاوت موقتی فزاینده — استاندارد ۳۵)".into(),
+            debit_irt: dtl,
+            credit_irt: 0.0,
+        });
+        lines.push(JournalLineCheck {
+            gl_code: "2350".into(),
+            description: "بدهی مالیاتی انتقالی (DTL — استاندارد ۳۵)".into(),
+            debit_irt: 0.0,
+            credit_irt: dtl,
+        });
+    }
+
+    let summary_fa = format!(
+        "🧾 **محاسبه دقیق مالیات جاری و انتقالی — استاندارد ۳۵ ایران (IAS 12)**\n\
+         • سود حسابداری قبل از مالیات: **{} تومان**\n\
+         • (+) هزینه‌های غیرقابل‌قبول مالیاتی (ماده ۱۴۸): **{} تومان** | (-) درآمدهای معاف: **{} تومان**\n\
+         • تفاوت‌های موقتی کاهنده (ذخایر/استهلاک مازاد): **{} تومان** ← **دارایی مالیاتی انتقالی (DTA — ۱۶۵۰): {} تومان**\n\
+         • تفاوت‌های موقتی فزاینده (تجدید ارزیابی/استهلاک شتابان): **{} تومان** ← **بدهی مالیاتی انتقالی (DTL — ۲۳۵۰): {} تومان**\n\
+         • ✅ **درآمد مشمول مالیات قطعی:** **{} تومان**\n\
+         • ✅ **مالیات جاری (۲۱۵۰):** **{} تومان** | **خالص هزینه مالیات صورت سود و زیان:** **{} تومان** (نرخ مؤثر ETR: **{:.2}٪**)",
+        format_number_f64(accounting_profit_irt),
+        format_number_f64(permanent_disallowances_irt),
+        format_number_f64(tax_exempt_income_irt),
+        format_number_f64(deductible_temp_diff_irt),
+        format_number_f64(dta),
+        format_number_f64(taxable_temp_diff_irt),
+        format_number_f64(dtl),
+        format_number_f64(taxable_income),
+        format_number_f64(current_tax),
+        format_number_f64(net_tax_expense),
+        etr,
+    );
+
+    finalize_with_journal(
+        "iran_std35_deferred_tax",
+        summary_fa,
+        serde_json::json!({
+            "taxable_income_irt": taxable_income,
+            "current_tax_irt": current_tax,
+            "dta_1650_irt": dta,
+            "dtl_2350_irt": dtl,
+            "net_tax_expense_irt": net_tax_expense,
+            "effective_tax_rate_pct": (etr * 100.0).round() / 100.0
+        }),
+        lines,
+    )
+}
+
+/// 13. Exact Standard 16 (Revised 1400 / IAS 21) Foreign Currency Revaluation Solver
+pub fn solve_fx_revaluation_std16(
+    currency_code: &str,
+    foreign_amount: f64,
+    book_rate_irt: f64,
+    closing_rate_irt: f64,
+    is_asset: bool,
+) -> SolvedAccountingResult {
+    let book_irt = (foreign_amount * book_rate_irt).round();
+    let closing_irt = (foreign_amount * closing_rate_irt).round();
+    let diff = closing_irt - book_irt;
+    let gain = if is_asset { diff > 0.0 } else { diff < 0.0 };
+    let abs_diff = diff.abs().round();
+    let item_gl = if is_asset { "1110" } else { "2100" };
+
+    let mut lines = Vec::new();
+    if abs_diff > 0.0 {
+        if is_asset {
+            if gain {
+                lines.push(JournalLineCheck { gl_code: item_gl.into(), description: format!("تعدیل افزایشی دارایی/مطالبات {} در نرخ {}", currency_code, format_number_f64(closing_rate_irt)), debit_irt: abs_diff, credit_irt: 0.0 });
+                lines.push(JournalLineCheck { gl_code: "4310".into(), description: "سود ناشی از تسعیر ارز (استاندارد ۱۶ — تجدیدنظرشده ۱۴۰۰)".into(), debit_irt: 0.0, credit_irt: abs_diff });
+            } else {
+                lines.push(JournalLineCheck { gl_code: "6420".into(), description: "زیان ناشی از تسعیر ارز (استاندارد ۱۶ — تجدیدنظرشده ۱۴۰۰)".into(), debit_irt: abs_diff, credit_irt: 0.0 });
+                lines.push(JournalLineCheck { gl_code: item_gl.into(), description: format!("تعدیل کاهشی دارایی/مطالبات {}", currency_code), debit_irt: 0.0, credit_irt: abs_diff });
+            }
+        } else if gain {
+            lines.push(JournalLineCheck { gl_code: item_gl.into(), description: format!("کاهش بدهی ارزی {} بابت افت نرخ ارز", currency_code), debit_irt: abs_diff, credit_irt: 0.0 });
+            lines.push(JournalLineCheck { gl_code: "4310".into(), description: "سود ناشی از تسعیر ارز (استاندارد ۱۶)".into(), debit_irt: 0.0, credit_irt: abs_diff });
+        } else {
+            lines.push(JournalLineCheck { gl_code: "6420".into(), description: "زیان ناشی از تسعیر ارز بابت افزایش بدهی ارزی (استاندارد ۱۶)".into(), debit_irt: abs_diff, credit_irt: 0.0 });
+            lines.push(JournalLineCheck { gl_code: item_gl.into(), description: format!("افزایش بدهی ارزی {}", currency_code), debit_irt: 0.0, credit_irt: abs_diff });
+        }
+    }
+
+    let summary_fa = format!(
+        "💱 **محاسبه دقیق تسعیر ارز پایان دوره — استاندارد ۱۶ ایران (تجدیدنظرشده ۱۴۰۰)**\n\
+         • قلم پولی ({}): **{} {}** | نرخ دفتری: **{} تومان** ← ارزش دفتری: **{} تومان**\n\
+         • نرخ تسعیر پایان دوره: **{} تومان** ← ارزش تجدیدشده: **{} تومان**\n\
+         • ✅ **نتیجه تسعیر:** **{} به مبلغ {} تومان** ({})",
+        if is_asset { "دارایی / مطالبات ارزی" } else { "بدهی ارزی" },
+        format_number_f64(foreign_amount),
+        currency_code,
+        format_number_f64(book_rate_irt),
+        format_number_f64(book_irt),
+        format_number_f64(closing_rate_irt),
+        format_number_f64(closing_irt),
+        if gain { "سود تسعیر ارز (کد ۴۳۱۰)" } else { "زیان تسعیر ارز (کد ۶۴۲۰)" },
+        format_number_f64(abs_diff),
+        if abs_diff == 0.0 { "بدون تغییر نرخ" } else { "سند دوطرفه تراز صادر شد" }
+    );
+
+    finalize_with_journal(
+        "iran_std16_fx",
+        summary_fa,
+        serde_json::json!({
+            "currency": currency_code,
+            "foreign_amount": foreign_amount,
+            "book_value_irt": book_irt,
+            "closing_value_irt": closing_irt,
+            "is_gain": gain,
+            "fx_diff_irt": abs_diff
+        }),
+        lines,
+    )
+}
+
+/// 14. Side-by-Side FIFO vs WAC vs LIFO (noting LIFO prohibition under Iranian Std 8!) + Tax Impact
+pub fn solve_inventory_compare_std8(
+    lots: &[(f64, f64)],
+    units_sold: f64,
+    nrv_per_unit: Option<f64>,
+) -> SolvedAccountingResult {
+    let wac_res = solve_wac_lcnrv_std8(lots, units_sold, nrv_per_unit);
+    let total_qty: f64 = lots.iter().map(|(q, _)| *q).sum();
+    let total_cost: f64 = lots.iter().map(|(q, c)| q * c).sum();
+    let sold = units_sold.clamp(0.0, total_qty);
+
+    let mut rem_fifo = sold;
+    let mut cogs_fifo = 0.0f64;
+    for &(q, c) in lots {
+        if rem_fifo <= 0.0 { break; }
+        let take = q.min(rem_fifo);
+        cogs_fifo += take * c;
+        rem_fifo -= take;
+    }
+    cogs_fifo = cogs_fifo.round();
+    let end_fifo = (total_cost - cogs_fifo).round();
+
+    let mut rem_lifo = sold;
+    let mut cogs_lifo = 0.0f64;
+    for &(q, c) in lots.iter().rev() {
+        if rem_lifo <= 0.0 { break; }
+        let take = q.min(rem_lifo);
+        cogs_lifo += take * c;
+        rem_lifo -= take;
+    }
+    cogs_lifo = cogs_lifo.round();
+    let end_lifo = (total_cost - cogs_lifo).round();
+
+    let cogs_wac = wac_res.numbers["cogs_irt"].as_f64().unwrap_or(0.0);
+    let end_wac = wac_res.numbers["ending_cost_irt"].as_f64().unwrap_or(0.0);
+    let tax_diff_fifo_vs_wac = ((cogs_wac - cogs_fifo) * 0.25).round();
+
+    let summary_fa = format!(
+        "📦 **مقایسه کامل روش‌های ارزیابی موجودی کالا — استاندارد ۸ ایران (فروش {} واحد)**\n\
+         • **FIFO (اولین صادره از اولین وارده — مجاز در ایران):** COGS = **{} تومان** | موجودی پایان دوره = **{} تومان**\n\
+         • **میانگین موزون WAC (مجاز و پیشنهادی در ایران):** COGS = **{} تومان** | موجودی پایان دوره = **{} تومان**\n\
+         • **LIFO (⛔ طبق استاندارد ۸ ایران و IAS 2 ممنوع است! صرفاً تحلیلی):** COGS = {} تومان | پایان دوره = {} تومان\n\
+         • اثر تفاوت مالیاتی WAC نسبت به FIFO (با نرخ ۲۵٪): **{} تومان**",
+        format_number_f64(sold),
+        format_number_f64(cogs_fifo),
+        format_number_f64(end_fifo),
+        format_number_f64(cogs_wac),
+        format_number_f64(end_wac),
+        format_number_f64(cogs_lifo),
+        format_number_f64(end_lifo),
+        format_number_f64(tax_diff_fifo_vs_wac),
+    );
+
+    finalize_with_journal(
+        "iran_std8_fifo_wac_compare",
+        summary_fa,
+        serde_json::json!({
+            "fifo_cogs_irt": cogs_fifo,
+            "fifo_ending_irt": end_fifo,
+            "wac_cogs_irt": cogs_wac,
+            "wac_ending_irt": end_wac,
+            "lifo_cogs_irt_prohibited": cogs_lifo,
+            "tax_diff_wac_vs_fifo_irt": tax_diff_fifo_vs_wac
+        }),
+        wac_res.journal_lines,
+    )
+}
+
+/// 15. Full Corporate Valuation: CAPM Cost of Equity + WACC + Multi-Year DCF + Terminal Value
+pub fn solve_wacc_and_dcf(
+    equity_value_irt: f64,
+    debt_value_irt: f64,
+    risk_free_pct: f64,
+    beta: f64,
+    erp_pct: f64,
+    pretax_cost_of_debt_pct: f64,
+    tax_rate_pct: f64,
+    projected_fcfs: &[f64],
+    terminal_growth_pct: f64,
+) -> SolvedAccountingResult {
+    let re_pct = risk_free_pct + beta * erp_pct;
+    let rd_after_tax_pct = pretax_cost_of_debt_pct * (1.0 - tax_rate_pct / 100.0);
+    let total_v = (equity_value_irt + debt_value_irt).max(1.0);
+    let w_e = equity_value_irt / total_v;
+    let w_d = debt_value_irt / total_v;
+    let wacc_pct = w_e * re_pct + w_d * rd_after_tax_pct;
+    let wacc = (wacc_pct / 100.0).max(0.01);
+    let g = (terminal_growth_pct / 100.0).min(wacc - 0.005);
+
+    let mut pv_fcfs = 0.0f64;
+    for (i, &fcf) in projected_fcfs.iter().enumerate() {
+        let t = (i + 1) as i32;
+        pv_fcfs += fcf / (1.0 + wacc).powi(t);
+    }
+    let last_fcf = projected_fcfs.last().copied().unwrap_or(0.0);
+    let n = projected_fcfs.len().max(1) as i32;
+    let terminal_value = last_fcf * (1.0 + g) / (wacc - g);
+    let pv_terminal = terminal_value / (1.0 + wacc).powi(n);
+    let enterprise_value = (pv_fcfs + pv_terminal).round();
+    let implied_equity_value = (enterprise_value - debt_value_irt).round();
+
+    let summary_fa = format!(
+        "💎 **ارزش‌گذاری پیشرفته شرکت (CAPM + WACC + تنزیل جریانات نقدی آزاد DCF)**\n\
+         • نرخ بازده مورد انتظار سهامداران (CAPM): **{:.2}٪** | هزینه بدهی پس از کسر سپر مالیاتی: **{:.2}٪**\n\
+         • ✅ **میانگین موزون هزینه سرمایه (WACC):** **{:.2}٪**\n\
+         • ارزش فعلی جریانات نقدی آزاد ({} سال): **{} تومان**\n\
+         • ارزش فعلی ارزش پایانی (Gordon Growth با g={:.1}٪): **{} تومان**\n\
+         • ✅ **ارزش کل شرکت (Enterprise Value):** **{} تومان**\n\
+         • ✅ **ارزش ذاتی حقوق صاحبان سهام (EV - Debt):** **{} تومان**",
+        re_pct,
+        rd_after_tax_pct,
+        wacc_pct,
+        projected_fcfs.len(),
+        format_number_f64(pv_fcfs.round()),
+        terminal_growth_pct,
+        format_number_f64(pv_terminal.round()),
+        format_number_f64(enterprise_value),
+        format_number_f64(implied_equity_value),
+    );
+
+    finalize_with_journal(
+        "wacc_dcf_valuation",
+        summary_fa,
+        serde_json::json!({
+            "cost_of_equity_capm_pct": (re_pct * 100.0).round() / 100.0,
+            "after_tax_debt_cost_pct": (rd_after_tax_pct * 100.0).round() / 100.0,
+            "wacc_pct": (wacc_pct * 100.0).round() / 100.0,
+            "pv_fcfs_irt": pv_fcfs.round(),
+            "pv_terminal_value_irt": pv_terminal.round(),
+            "enterprise_value_irt": enterprise_value,
+            "implied_equity_value_irt": implied_equity_value
+        }),
+        Vec::new(),
+    )
+}
+
 /// Complete Authoritative Catalog of ALL 44 Official Iranian National Accounting Standards (audit.org.ir — 1405)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IranianStandardEntry {

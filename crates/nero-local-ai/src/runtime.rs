@@ -87,14 +87,25 @@ impl RuntimeManager {
         None
     }
 
-    /// Checks whether the 640MB Qwen3-0.6B Q8_0 speculative decoding draft model is installed.
-    pub fn find_speculative_draft_path() -> Option<PathBuf> {
-        let cand = models_dir().join("Qwen3-0.6B-Q8_0.gguf");
-        if cand.exists() {
-            Some(cand)
-        } else {
-            None
+    /// Picks the fastest compatible Speculative Decoding draft model:
+    /// prefers `Qwen3-1.7B-Q8_0.gguf` for 30B/32B models, and `Qwen3-0.6B-Q8_0.gguf` otherwise.
+    pub fn find_speculative_draft_path_for(target_id: &str) -> Option<PathBuf> {
+        let dir = models_dir();
+        if target_id.contains("30b") || target_id.contains("32b") {
+            let p17 = dir.join("Qwen3-1.7B-Q8_0.gguf");
+            if p17.exists() {
+                return Some(p17);
+            }
         }
+        let p06 = dir.join("Qwen3-0.6B-Q8_0.gguf");
+        if p06.exists() {
+            return Some(p06);
+        }
+        let p17 = dir.join("Qwen3-1.7B-Q8_0.gguf");
+        if p17.exists() {
+            return Some(p17);
+        }
+        None
     }
 
     pub async fn probe_ollama(&self) -> (bool, Vec<String>) {
@@ -167,7 +178,7 @@ impl RuntimeManager {
             self.probe_lm_studio(),
         );
         let llama_bin = Self::find_llama_server_bin().map(|p| p.display().to_string());
-        let draft_ready = Self::find_speculative_draft_path().is_some();
+        let draft_ready = Self::find_speculative_draft_path_for("qwen3-32b").is_some();
 
         let (active_backend, acc_ep, ocr_ep) = if acc_up || ocr_up {
             (
@@ -279,10 +290,10 @@ impl RuntimeManager {
             "--jinja",
         ]);
 
-        // Auto-attach Qwen3-0.6B speculative draft model for 2x-2.8x decode speedup on Qwen3-family models!
+        // Auto-attach Qwen3 speculative draft model (1.7B for 30B/32B or 0.6B for 4B-14B) for 2x-2.8x decode speedup!
         let mut spec_note = String::new();
-        if !is_ocr && (spec.id.contains("qwen3") || spec.id.contains("deepseek-r1-0528-qwen3")) {
-            if let Some(draft_path) = Self::find_speculative_draft_path() {
+        if !is_ocr && (spec.id.contains("qwen3") || spec.id.contains("deepseek-r1")) {
+            if let Some(draft_path) = Self::find_speculative_draft_path_for(&spec.id) {
                 cmd.args([
                     "--model-draft",
                     &draft_path.to_string_lossy(),
@@ -291,7 +302,8 @@ impl RuntimeManager {
                     "-ngld",
                     "99",
                 ]);
-                spec_note = " + شتاب‌دهنده Speculative Decoding (Qwen3-0.6B)".into();
+                let d_name = draft_path.file_name().and_then(|n| n.to_str()).unwrap_or("Draft");
+                spec_note = format!(" + Speculative Decoding ({})", d_name);
             }
         }
 
