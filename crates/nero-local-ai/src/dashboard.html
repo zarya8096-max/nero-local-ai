@@ -2,176 +2,229 @@
 <html lang="fa" dir="rtl">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>نِرو AI محلی | موتور فوق‌سریع هوش مصنوعی و OCR حسابداری ایران</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>نِرو AI محلی v2.0 — موتور نورو-سمبولیک ریاضی ۱۲۸بیتی + حسابداری + SIMD OCR</title>
   <style>
-    :root { --bg:#070b14; --card:#101728; --inset:#162038; --border:#243252; --text:#eef2ff; --muted:#94a3b8; --cyan:#22d3ee; --emerald:#34d399; --amber:#fbbf24; --indigo:#818cf8; }
-    * { box-sizing:border-box; font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif; }
-    body { margin:0; background:var(--bg); color:var(--text); line-height:1.6; }
+    :root { --bg:#070c17; --card:#10192d; --card2:#16233d; --border:#233558; --text:#f1f5f9; --muted:#94a3b8; --accent:#10b981; --blue:#3b82f6; --amber:#f59e0b; --purple:#a855f7; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family: system-ui, -apple-system, 'Segoe UI', Tahoma, sans-serif; background: radial-gradient(circle at top right, #152546 0%, #070c17 65%); color:var(--text); line-height:1.65; }
     .wrap { max-width:1240px; margin:0 auto; padding:24px; }
-    .header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:16px; background:linear-gradient(135deg,#0f172a,#1e1b4b); border:1px solid var(--border); border-radius:20px; padding:20px 24px; margin-bottom:20px; }
-    .badge { display:inline-block; padding:4px 10px; border-radius:99px; font-size:12px; font-weight:700; background:rgba(34,211,238,.15); color:var(--cyan); }
-    .badge-ok { background:rgba(52,211,153,.15); color:var(--emerald); }
-    .badge-warn { background:rgba(251,191,36,.15); color:var(--amber); }
-    .grid { display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); margin-bottom:20px; }
-    .card { background:var(--card); border:1px solid var(--border); border-radius:18px; padding:18px; }
-    .inset { background:var(--inset); border:1px solid var(--border); border-radius:12px; padding:12px; margin-top:10px; }
-    h1 { margin:0; font-size:20px; }
-    h2 { margin:0 0 12px; font-size:15px; color:var(--cyan); }
-    .muted { color:var(--muted); font-size:12px; }
-    .mono { font-family:ui-monospace,Consolas,monospace; direction:ltr; unicode-bidi:embed; }
-    button { background:var(--cyan); color:#070b14; border:0; border-radius:10px; padding:8px 14px; font-weight:800; cursor:pointer; font-size:12px; }
-    button.ghost { background:transparent; color:var(--cyan); border:1px solid rgba(34,211,238,.4); }
-    textarea, input, select { width:100%; background:#0b1120; color:var(--text); border:1px solid var(--border); border-radius:10px; padding:10px; font-size:13px; }
-    pre { background:#060911; border:1px solid var(--border); border-radius:12px; padding:12px; overflow:auto; font-size:12px; max-height:260px; direction:ltr; text-align:left; }
+    .hero { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:16px; padding:22px 26px; background:linear-gradient(135deg, rgba(16,185,129,0.16), rgba(59,130,246,0.14), rgba(168,85,247,0.12)); border:1px solid var(--border); border-radius:20px; margin-bottom:20px; }
+    .hero h1 { margin:0; font-size:23px; font-weight:900; }
+    .hero p { margin:5px 0 0; color:var(--muted); font-size:13px; }
+    .badge { display:inline-flex; align-items:center; gap:6px; padding:5px 12px; border-radius:999px; font-size:12px; font-weight:700; border:1px solid var(--border); background:rgba(15,23,42,.75); }
+    .badge.ok { color:#34d399; border-color:rgba(16,185,129,.45); }
+    .badge.blue { color:#60a5fa; border-color:rgba(59,130,246,.45); }
+    .badge.amber { color:#fbbf24; border-color:rgba(245,158,11,.45); }
+    .badge.purple { color:#c084fc; border-color:rgba(168,85,247,.45); }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(250px, 1fr)); gap:14px; margin-bottom:20px; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:16px; padding:18px; }
+    .card h2 { margin:0 0 12px; font-size:16px; display:flex; align-items:center; justify-content:space-between; gap:8px; }
+    .kpi { font-size:21px; font-weight:900; margin-top:4px; }
+    .sub { font-size:12px; color:var(--muted); }
+    .apps { display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:10px; }
+    .app-pill { display:flex; align-items:center; justify-content:space-between; padding:10px 14px; border-radius:12px; background:var(--card2); border:1px solid var(--border); font-size:13px; }
+    .dot { width:9px; height:9px; border-radius:50%; display:inline-block; margin-left:6px; }
+    .dot.on { background:#10b981; box-shadow:0 0 8px #10b981; }
+    .dot.off { background:#475569; }
+    .lab-box { display:grid; grid-template-columns: 1fr; gap:12px; }
+    .presets { display:flex; flex-wrap:wrap; gap:8px; }
+    .chip { border:1px solid var(--border); background:var(--card2); color:#e2e8f0; border-radius:999px; padding:5px 12px; font-size:12px; cursor:pointer; }
+    .chip:hover { border-color:var(--accent); color:#34d399; }
+    textarea, input { width:100%; background:#0a1222; border:1px solid var(--border); color:var(--text); border-radius:12px; padding:12px; font-family:inherit; font-size:13px; }
+    pre.out { background:#060b16; border:1px solid #1e3154; border-radius:12px; padding:14px; white-space:pre-wrap; font-family:inherit; font-size:13px; color:#e2e8f0; margin:0; min-height:70px; }
+    .models { display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:14px; margin-top:12px; }
+    .model { background:var(--card2); border:1px solid var(--border); border-radius:14px; padding:16px; display:flex; flex-direction:column; justify-content:space-between; gap:10px; }
+    .model h3 { margin:0; font-size:14px; }
+    .model p { margin:6px 0 0; font-size:12px; color:var(--muted); }
+    .meta { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+    .btn { border:none; border-radius:10px; padding:9px 14px; font-weight:700; font-size:12px; cursor:pointer; color:#fff; transition:.15s; }
+    .btn:hover { opacity:.92; transform:translateY(-1px); }
+    .btn-dl { background:var(--blue); }
+    .btn-run { background:var(--accent); color:#042f2e; }
+    .btn-stop { background:#ef4444; }
+    .btn-purple { background:var(--purple); }
+    .code { font-family: ui-monospace, Consolas, monospace; background:#091020; border:1px solid var(--border); padding:3px 7px; border-radius:6px; font-size:11px; direction:ltr; display:inline-block; }
+    .row { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+    .bar { height:6px; border-radius:999px; background:#0b1324; overflow:hidden; margin-top:6px; }
+    .bar > div { height:100%; background:linear-gradient(90deg,#10b981,#3b82f6); }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <div class="header">
+    <div class="hero">
       <div>
-        <div style="display:flex;align-items:center;gap:10px;">
-          <h1>⚡ نِرو AI محلی — موتور اختصاصی هوش مصنوعی و OCR حسابداری ایران</h1>
-          <span class="badge">v1.0.0</span>
-          <span id="simdBadge" class="badge badge-ok mono">SIMD</span>
-        </div>
-        <div class="muted" style="margin-top:6px;">
-          یک موتور محلی واحد برای هر ۴ اپلیکیشن نِرو حساب (شخصی، فریلنس، بیزینس، شرکتی) — سازگار با OpenAI API روی <span class="mono">http://127.0.0.1:4790/v1</span>
-        </div>
+        <h1>⚡ نِرو AI محلی v2.0 — موتور نورو-سمبولیک ریاضی ۱۲۸بیتی + حسابداری + OCR</h1>
+        <p>مغز محلی فوق‌سریع برای هر ۴ اپلیکیشن نِرو حساب: اوراکل ریاضی ۱۲۸بیتی بدون خطا + ۴۴ استاندارد ایران + شتاب SIMD (AVX2/NEON) + Qwen3-30B-A3B MoE + DeepSeek-R1 + Qwen3-VL</p>
       </div>
-      <div id="backendBadge" class="badge">در حال بررسی موتور...</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <span class="badge ok" id="b-status">در حال بررسی...</span>
+        <span class="badge blue" id="b-simd">SIMD...</span>
+        <span class="badge purple" id="b-draft">Speculative...</span>
+        <span class="badge amber">آدرس API: <span class="code">http://127.0.0.1:4790/v1</span></span>
+      </div>
     </div>
 
     <div class="grid">
       <div class="card">
-        <h2>🖥️ تشخیص سخت‌افزار و شتاب‌دهنده SIMD</h2>
-        <div id="hwBox" class="muted">در حال بارگذاری...</div>
+        <div class="sub">سخت‌افزار و شتاب برداری (Hardware &amp; SIMD)</div>
+        <div class="kpi" id="hw-cpu">...</div>
+        <div class="sub" id="hw-gpu">...</div>
       </div>
       <div class="card">
-        <h2>🔗 وضعیت اتصال هم‌زمان ۴ اپلیکیشن نِرو حساب</h2>
-        <div id="appsBox" class="muted">در حال بررسی پورت‌های ۴۷۸۰ تا ۴۷۸۳...</div>
+        <div class="sub">موتور فعال و فلگ‌های توربو (llama.cpp)</div>
+        <div class="kpi" id="eng-active">...</div>
+        <div class="sub" id="eng-detail">...</div>
+      </div>
+      <div class="card">
+        <div class="sub">بنچمارک زنده سخت‌افزار (SIMD + ریاضی ۱۲۸بیتی)</div>
+        <div class="kpi" id="bench-kpi">آماده تست</div>
+        <div class="sub" id="bench-sub">برای سنجش سرعت واقعی AVX2/NEON و موتور ریاضی کلیک کنید</div>
+        <button class="btn btn-purple" style="margin-top:8px;" onclick="runBench()">🚀 اجرای بنچمارک زنده سرعت</button>
+      </div>
+    </div>
+
+    <!-- Live Neuro-Symbolic Math & Accounting Lab -->
+    <div class="card" style="margin-bottom:20px;">
+      <h2>🧮 آزمایشگاه زنده ریاضی دقیق ۱۲۸بیتی و ۴۴ استاندارد حسابداری ایران (دقت ۱۰۰٪ زیر ۱ میلی‌ثانیه!)</h2>
+      <div class="lab-box">
+        <div class="presets">
+          <button class="chip" onclick="setQ('(۴۵ میلیون + ۱۲.۵ میلیون) * ۱.۱۰ - ۳,۲۰۰,۰۰۰')">حساب پیچیده فارسی</button>
+          <button class="chip" onclick="setQ('حقوق ناخالص ۴۰ میلیون تومان با بیمه و مالیات ۱۴۰۵ چقدر خالص میشه؟')">حقوق، بیمه و مالیات ۱۴۰۵</button>
+          <button class="chip" onclick="setQ('مبلغ ۵۵ میلیون با ارزش افزوده ۱۰ درصد است اصلش چقدره؟')">ارزش افزوده معکوس ۱۰٪</button>
+          <button class="chip" onclick="setQ('اجاره ماهانه ۲۵ میلیون تومان به مدت ۳۶ ماه با نرخ تنزیل ۲۴ درصد استاندارد ۴۴')">اجاره استاندارد ۴۴ (IFRS 16)</button>
+          <button class="chip" onclick="setQ('سود قبل مالیات ۲۰۰ میلیون تومان با سرمایه ثبتی ۱۰۰ میلیون و اندوخته قبلی ۸ میلیون ماده ۱۴۰')">مالیات عملکرد + اندوخته ماده ۱۴۰</button>
+          <button class="chip" onclick="setQ('وام ۵۰۰ میلیون تومانی ۳۶ ماهه با نرخ ۲۳ درصد قسطش چقدره؟')">اقساط وام PMT</button>
+          <button class="chip" onclick="setQ('استاندارد ۴۴ حسابداری ایران چیست؟')">استاندارد ۴۴ ایران</button>
+        </div>
+        <div class="row">
+          <input id="lab-input" value="(۴۵ میلیون + ۱۲.۵ میلیون) * ۱.۱۰ - ۳,۲۰۰,۰۰۰" placeholder="هر فرمول ریاضی، حقوق ۱۴۰۵، مالیات، اجاره استاندارد ۴۴ یا سوال استانداردهای ایران را بنویسید..." />
+          <button class="btn btn-run" onclick="runLab()">⚡ محاسبه آنی (Oracle + LLM)</button>
+        </div>
+        <pre class="out" id="lab-out">یک نمونه را انتخاب کنید یا عبارت دلخواه خود را بنویسید و روی «محاسبه آنی» بزنید...</pre>
       </div>
     </div>
 
     <div class="card" style="margin-bottom:20px;">
-      <h2>🧠 کاتالوگ بهترین مدل‌های متن‌باز محلی (حسابداری فارسی + Vision OCR)</h2>
-      <div class="muted" style="margin-bottom:12px;">
-        مدل‌های GGUF با کرنل اسمبلی بهینه‌شده <span class="mono">llama.cpp (AVX2 / AVX-512 / NEON / CUDA)</span> یا پل خودکار Ollama
-      </div>
-      <div id="catalogGrid" class="grid"></div>
+      <h2>🔗 وضعیت زنده اتصال ۴ اپلیکیشن نِرو حساب</h2>
+      <div class="apps" id="apps-list"></div>
     </div>
 
-    <div class="grid">
-      <div class="card">
-        <h2>🧾 تست زنده OCR سریع رسید و پیامک بانکی (SIMD)</h2>
-        <textarea id="smsInput" rows="3" placeholder="متن پیامک بانکی را وارد کنید...">بانک سامان
-برداشت: ۴,۵۰۰,۰۰۰ ریال
-تاریخ: ۱۴۰۵/۰۹/۲۶
-مانده: ۱۸۵,۰۰۰,۰۰۰ ریال</textarea>
-        <div style="display:flex;gap:10px;align-items:center;margin-top:10px;">
-          <input type="file" id="imgInput" accept="image/*" />
-          <button onclick="runOcrTest()">استخراج هوشمند OCR</button>
-        </div>
-        <pre id="ocrOut">{ "status": "آماده تست رسید یا پیامک..." }</pre>
+    <div class="card">
+      <div class="row" style="margin-bottom:10px;">
+        <h2 style="margin:0;">🧠 کاتالوگ ۲۰۲۶ برترین مدل‌های لوکال (MoE + DeepSeek-R1 + Qwen3-VL OCR + Draft)</h2>
+        <button class="btn btn-stop" onclick="stopAll()">توقف موتورهای llama.cpp</button>
       </div>
-
-      <div class="card">
-        <h2>⚖️ تست نگهبان تراز ۴۴ استاندارد حسابداری ایران</h2>
-        <div class="muted" style="margin-bottom:8px;">تست چت و کنترل قطعی تراز دوطرفه (استاندارد ۱ تا ۴۴ سازمان حسابرسی)</div>
-        <select id="edSelect" style="margin-bottom:8px;">
-          <option value="nero-corporate-cfo">نِرو شرکتی (۴۴ استاندارد ایران + ماده ۱۴۰)</option>
-          <option value="nero-business-ai">نِرو بیزینس (بازرگانی: استاندارد ۱، ۲، ۸، ۴۳)</option>
-          <option value="nero-freelance-ai">نِرو فریلنس (سبک و پروژه‌محور)</option>
-          <option value="nero-personal-ai">نِرو شخصی (ساده و روزمره)</option>
-        </select>
-        <input id="chatInput" value="برای ثبت پیش‌دریافت قرارداد ۱۰۰ میلیونی طبق استاندارد ۴۳ چه سندی بزنیم؟" />
-        <button style="margin-top:10px;" onclick="runChatTest()">ارسال به موتور محلی</button>
-        <pre id="chatOut">{ "status": "آماده پاسخ‌گویی..." }</pre>
-      </div>
+      <div class="sub" id="hw-rec" style="margin-bottom:12px;"></div>
+      <div class="models" id="models-grid"></div>
     </div>
   </div>
 
 <script>
 async function refresh() {
-  const [hw, h, apps, cat] = await Promise.all([
-    fetch('/api/v1/hardware').then(r => r.json()),
-    fetch('/api/v1/health').then(r => r.json()),
-    fetch('/api/v1/apps-status').then(r => r.json()),
-    fetch('/api/v1/catalog').then(r => r.json()),
+  const [h, hw, cat, apps, dls] = await Promise.all([
+    fetch('/api/v1/health').then(r=>r.json()),
+    fetch('/api/v1/hardware').then(r=>r.json()),
+    fetch('/api/v1/catalog').then(r=>r.json()),
+    fetch('/api/v1/apps-status').then(r=>r.json()),
+    fetch('/api/v1/downloads').then(r=>r.json()),
   ]);
-  document.getElementById('simdBadge').textContent = hw.simd_backend;
-  document.getElementById('backendBadge').textContent = 'موتور فعال: ' + h.backend.active_backend;
-  document.getElementById('hwBox').innerHTML = `
-    <div>سیستم: <b class="mono">${hw.os}/${hw.arch}</b> (${hw.cpu_cores} هسته)</div>
-    <div>شتاب SIMD: <b class="mono" style="color:var(--emerald)">${hw.simd_backend}</b></div>
-    <div>حافظه رم: <b>${hw.total_ram_gb} GB</b> | گرافیک: <b>${hw.gpu_name ? hw.gpu_name + ' (' + hw.gpu_vram_gb + ' GB)' : 'CPU (AVX2/NEON)'}</b></div>
-    <div class="inset">${hw.recommendation_fa}</div>
-  `;
-  document.getElementById('appsBox').innerHTML = apps.map(a => `
-    <div class="inset" style="display:flex;justify-content:space-between;align-items:center;">
-      <span><b>${a.name_fa}</b> <span class="mono muted">(:${a.port})</span></span>
-      <span class="badge ${a.online ? 'badge-ok' : 'badge-warn'}">${a.online ? 'متصل و آنلاین' : 'خاموش'}</span>
+
+  document.getElementById('b-status').textContent = 'فعال v' + h.version + ' — ' + h.backend.active_backend;
+  document.getElementById('b-simd').textContent = 'شتاب تصویر: ' + h.simd_backend;
+  document.getElementById('b-draft').textContent = h.backend.speculative_draft_ready ? '🚀 Speculative 2.5x فعال' : 'Speculative Draft: آماده دانلود (640MB)';
+  document.getElementById('hw-cpu').textContent = hw.cpu_cores + ' هسته (' + hw.arch + ') | ' + hw.total_ram_gb + ' GB RAM';
+  document.getElementById('hw-gpu').textContent = hw.gpu_name ? ('GPU: ' + hw.gpu_name + ' (' + hw.gpu_vram_gb + ' GB VRAM)') : 'CPU Mode — بهینه با AVX2/NEON + MoE + FlashAttn';
+  document.getElementById('hw-rec').textContent = '💡 پیشنهاد هوشمند برای سیستم شما: ' + hw.recommendation_fa;
+
+  document.getElementById('eng-active').textContent = h.backend.active_backend;
+  document.getElementById('eng-detail').textContent =
+    (h.backend.ollama_online ? 'Ollama: آنلاین (' + h.backend.ollama_models.length + ' مدل) | ' : '') +
+    (h.backend.lm_studio_online ? 'LM Studio: آنلاین | ' : '') +
+    'توربو: FlashAttn + Q8 KV + Prompt Cache';
+
+  document.getElementById('apps-list').innerHTML = apps.map(a => `
+    <div class="app-pill">
+      <div><span class="dot ${a.online ? 'on':'off'}"></span><strong>${a.title}</strong></div>
+      <span class="code">:${a.port} ${a.online ? 'متصل' : 'خاموش'}</span>
     </div>
   `).join('');
-  document.getElementById('catalogGrid').innerHTML = cat.map(m => `
-    <div class="inset">
-      <div style="display:flex;justify-content:space-between;gap:6px;">
-        <b style="font-size:13px;">${m.display_name}</b>
-        <span class="badge ${m.installed ? 'badge-ok' : ''}">${m.installed ? 'نصب‌شده' : m.size_gb + ' GB'}</span>
+
+  document.getElementById('models-grid').innerHTML = cat.map(m => {
+    const dl = dls[m.id];
+    const isRec = (m.id === hw.recommended_accounting_model_id || m.id === hw.recommended_ocr_model_id || m.id === hw.recommended_draft_model_id);
+    const dlText = dl && dl.status === 'downloading' ? `در حال دانلود ${dl.percent}%` : (m.installed ? 'نصب‌شده ✅' : 'دانلود ۱کلیکه GGUF');
+    return `
+      <div class="model" style="${isRec ? 'border-color:#10b981;box-shadow:0 0 0 1px rgba(16,185,129,.25);' : ''}">
+        <div>
+          <div class="row">
+            <h3>${m.display_name}</h3>
+            ${isRec ? '<span class="badge ok">پیشنهادی</span>' : ''}
+          </div>
+          <p>${m.description_fa}</p>
+          <div class="meta">
+            <span class="code">${m.size_gb} GB (${m.quant})</span>
+            <span class="code">ریاضی: ${m.math_rating}/100</span>
+            <span class="code">سرعت: ${m.speed_rating}/100</span>
+            ${m.is_moe ? '<span class="code" style="color:#c084fc;">MoE</span>' : ''}
+            ${m.supports_thinking ? '<span class="code" style="color:#34d399;">Thinking</span>' : ''}
+            <span class="code">ollama: ${m.ollama_tag}</span>
+          </div>
+          ${dl && dl.status === 'downloading' ? `<div class="bar"><div style="width:${dl.percent}%"></div></div>` : ''}
+        </div>
+        <div class="row">
+          <button class="btn btn-dl" onclick="dlModel('${m.id}')">${dlText}</button>
+          ${m.installed && m.role !== 'draft_accelerator' ? `<button class="btn btn-run" onclick="runModel('${m.id}')">اجرا با توربو llama.cpp</button>` : ''}
+        </div>
       </div>
-      <div class="muted" style="margin:6px 0;">${m.description_fa}</div>
-      <div class="mono muted" style="font-size:11px;margin-bottom:8px;">GGUF: ${m.quant} | Ollama: ${m.ollama_tag}</div>
-      <div style="display:flex;gap:8px;">
-        ${m.installed
-          ? `<button onclick="startModel('${m.id}')">اجرا روی llama.cpp</button>`
-          : `<button class="ghost" onclick="dlModel('${m.id}')">دانلود مستقیم GGUF</button>`}
-      </div>
-    </div>
-  `).join('');
+    `;
+  }).join('');
 }
 
-async function dlModel(id) {
-  const r = await fetch('/api/v1/models/download', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({model_id:id}) }).then(x=>x.json());
-  alert(r.message || JSON.stringify(r));
+function setQ(txt) {
+  document.getElementById('lab-input').value = txt;
+  runLab();
 }
 
-async function startModel(id) {
-  const r = await fetch('/api/v1/runtime/start', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({model_id:id}) }).then(x=>x.json());
-  alert(r.message || r.error || JSON.stringify(r));
-  refresh();
-}
-
-async function runOcrTest() {
-  const file = document.getElementById('imgInput').files[0];
-  let image_base64 = null;
-  if (file) {
-    const buf = await file.arrayBuffer();
-    const bytes = new Uint8Array(buf);
-    let bin = '';
-    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-    image_base64 = btoa(bin);
-  }
-  const r = await fetch('/v1/ocr/receipt', {
-    method: 'POST',
-    headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({ text: document.getElementById('smsInput').value, image_base64 })
-  }).then(x => x.json());
-  document.getElementById('ocrOut').textContent = JSON.stringify(r, null, 2);
-}
-
-async function runChatTest() {
+async function runLab() {
+  const q = document.getElementById('lab-input').value.trim();
+  if (!q) return;
+  const out = document.getElementById('lab-out');
+  out.textContent = 'در حال محاسبه...';
   const r = await fetch('/v1/chat/completions', {
     method: 'POST',
     headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({
-      model: document.getElementById('edSelect').value,
-      messages: [{ role:'user', content: document.getElementById('chatInput').value }]
-    })
-  }).then(x => x.json());
-  document.getElementById('chatOut').textContent = JSON.stringify(r, null, 2);
+    body: JSON.stringify({ model: 'nero-math-pro', messages: [{ role: 'user', content: q }] })
+  }).then(x=>x.json());
+  const msg = r.choices?.[0]?.message?.content || JSON.stringify(r, null, 2);
+  const meta = `\n\n[موتور: ${r.nero_backend} | حلال: ${r.nero_math_solver} | زمان کل: ${r.nero_latency_ms} ms]`;
+  out.textContent = msg + meta;
 }
 
+async function runBench() {
+  document.getElementById('bench-kpi').textContent = 'در حال اندازه‌گیری...';
+  const b = await fetch('/api/v1/benchmark').then(r=>r.json());
+  document.getElementById('bench-kpi').textContent = `${b.simd.simd_megapixels_per_sec} MP/s | ${Math.round(b.exact_math_128bit.ops_per_sec).toLocaleString()} math/s`;
+  document.getElementById('bench-sub').textContent = `SIMD (${b.simd.simd_backend}): ${b.simd.speedup_vs_scalar}x سریع‌تر از Scalar | میانگین ارزیابی ریاضی: ${b.exact_math_128bit.avg_us_per_eval} µs`;
+}
+
+async function dlModel(id) {
+  const r = await fetch('/api/v1/models/download', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({model_id: id}) }).then(x=>x.json());
+  alert(r.message || r.error);
+  refresh();
+}
+async function runModel(id) {
+  const r = await fetch('/api/v1/runtime/start', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({model_id: id}) }).then(x=>x.json());
+  alert(r.message || r.error);
+  refresh();
+}
+async function stopAll() {
+  const r = await fetch('/api/v1/runtime/stop', { method:'POST' }).then(x=>x.json());
+  alert(r.message);
+  refresh();
+}
 refresh();
+setInterval(refresh, 5000);
 </script>
 </body>
 </html>

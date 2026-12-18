@@ -33,7 +33,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     );
 
     let runtime = RuntimeManager::new();
-    let app = server::build_router(runtime);
+    let app = server::build_router(server::AppState { runtime });
     let addr: SocketAddr = format!("{}:{}", host, port).parse()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!("Nero Local AI Control Panel & OpenAI Gateway ready at http://{}", addr);

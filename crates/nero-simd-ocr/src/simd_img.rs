@@ -217,28 +217,170 @@ pub fn compute_otsu_threshold(gray: &[u8]) -> (u8, f32) {
     (best_t, mean_lum)
 }
 
-/// SIMD-accelerated soft-threshold contrast boost tailored for Persian RTL receipts & bank SMS screenshots:
-/// preserves anti-aliased strokes of Persian connected letters while eliminating faded thermal background noise!
+/// Hardware SIMD-accelerated soft-threshold contrast boost tailored for Persian RTL receipts & bank SMS screenshots:
+/// preserves anti-aliased strokes and dots (نقطه‌ها) of Persian connected letters while eliminating faded thermal paper noise!
+/// Dispatches to explicit x86_64 AVX2 (16 pixels/step), aarch64 NEON (16 pixels/step), or scalar fallback.
 pub fn contrast_boost_for_ocr(gray: &mut [u8], threshold: u8) {
-    // Soft knee around Otsu threshold so thin Persian dots (نقطه‌ها) are NEVER erased!
-    let low = threshold.saturating_sub(28) as f32;
-    let high = threshold.saturating_add(24).min(255) as f32;
-    let span = (high - low).max(1.0);
+    let low = threshold.saturating_sub(28);
+    let high = threshold.saturating_add(24).min(255);
+    let span = high.saturating_sub(low).max(1) as u32;
+    // Fixed-point Q8 multiplier: scale = round(255 * 256 / span) so (diff * scale) >> 8 clamps to 0..=255
+    let scale_q8 = ((255u32 * 256u32 + span / 2) / span).min(65535) as u16;
 
-    let mut lut = [0u8; 256];
-    for v in 0..256 {
-        let vf = v as f32;
-        lut[v] = if vf <= low {
-            0
-        } else if vf >= high {
-            255
-        } else {
-            (((vf - low) / span) * 255.0).round().clamp(0.0, 255.0) as u8
-        };
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        if std::arch::is_x86_feature_detected!("avx2") {
+            unsafe {
+                contrast_boost_avx2(gray, low, scale_q8);
+            }
+            return;
+        }
     }
 
+    #[cfg(target_arch = "aarch64")]
+    {
+        unsafe {
+            contrast_boost_neon(gray, low, scale_q8);
+        }
+        return;
+    }
+
+    #[allow(unreachable_code)]
+    contrast_boost_scalar(gray, low, scale_q8);
+}
+
+#[inline]
+fn contrast_boost_scalar(gray: &mut [u8], low: u8, scale_q8: u16) {
     for px in gray.iter_mut() {
-        *px = lut[*px as usize];
+        let diff = px.saturating_sub(low) as u32;
+        let boosted = (diff * (scale_q8 as u32)) >> 8;
+        *px = boosted.min(255) as u8;
+    }
+}
+
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx2")]
+unsafe fn contrast_boost_avx2(gray: &mut [u8], low: u8, scale_q8: u16) {
+    #[cfg(target_arch = "x86")]
+    use std::arch::x86::*;
+    #[cfg(target_arch = "x86_64")]
+    use std::arch::x86_64::*;
+
+    let v_low = _mm_set1_epi8(low as i8);
+    let v_scale = _mm256_set1_epi16(scale_q8 as i16);
+    let v_max = _mm256_set1_epi16(255);
+    let mut i = 0usize;
+    let len = gray.len();
+
+    while i + 16 <= len {
+        // Load 16 u8 pixels, saturating-subtract `low`, zero-extend to 16 x u16 in a 256-bit YMM register
+        let v_in = _mm_loadu_si128(gray.as_ptr().add(i) as *const __m128i);
+        let v_diff = _mm_subs_epu8(v_in, v_low);
+        let v_diff16 = _mm256_cvtepu8_epi16(v_diff);
+        // Unsigned high/low fixed-point multiply via mulhi_epu16 + mullo_epi16 -> >> 8
+        let lo_prod = _mm256_mullo_epi16(v_diff16, v_scale);
+        let hi_prod = _mm256_mulhi_epu16(v_diff16, v_scale);
+        let shifted = _mm256_or_si256(_mm256_srli_epi16(lo_prod, 8), _mm256_slli_epi16(hi_prod, 8));
+        // Any overflow into hi_prod >= 256 saturates to 255
+        let clamped = _mm256_min_epu16(shifted, v_max);
+        let overflow_mask = _mm256_cmpgt_epi16(hi_prod, _mm256_setzero_si256());
+        let final16 = _mm256_blendv_epi8(clamped, v_max, overflow_mask);
+
+        // Pack 16 x u16 back into 16 x u8
+        let lo128 = _mm256_castsi256_si128(final16);
+        let hi128 = _mm256_extracti128_si256(final16, 1);
+        let packed = _mm_packus_epi16(lo128, hi128);
+        _mm_storeu_si128(gray.as_mut_ptr().add(i) as *mut __m128i, packed);
+        i += 16;
+    }
+
+    while i < len {
+        let diff = gray[i].saturating_sub(low) as u32;
+        let boosted = (diff * (scale_q8 as u32)) >> 8;
+        gray[i] = boosted.min(255) as u8;
+        i += 1;
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+unsafe fn contrast_boost_neon(gray: &mut [u8], low: u8, scale_q8: u16) {
+    use std::arch::aarch64::*;
+
+    let v_low = vdupq_n_u8(low);
+    let v_scale = vdupq_n_u32(scale_q8 as u32);
+    let mut i = 0usize;
+    let len = gray.len();
+
+    while i + 16 <= len {
+        let v_in = vld1q_u8(gray.as_ptr().add(i));
+        let v_diff = vqsubq_u8(v_in, v_low);
+
+        // Widen 16 x u8 -> two 8 x u16 -> four 4 x u32 for overflow-free exact Q8 multiply-shift + saturating narrow
+        let lo16 = vmovl_u8(vget_low_u8(v_diff));
+        let hi16 = vmovl_u8(vget_high_u8(v_diff));
+
+        let q0 = vshrq_n_u32(vmulq_u32(vmovl_u16(vget_low_u16(lo16)), v_scale), 8);
+        let q1 = vshrq_n_u32(vmulq_u32(vmovl_u16(vget_high_u16(lo16)), v_scale), 8);
+        let q2 = vshrq_n_u32(vmulq_u32(vmovl_u16(vget_low_u16(hi16)), v_scale), 8);
+        let q3 = vshrq_n_u32(vmulq_u32(vmovl_u16(vget_high_u16(hi16)), v_scale), 8);
+
+        let n_lo16 = vcombine_u16(vqmovn_u32(q0), vqmovn_u32(q1));
+        let n_hi16 = vcombine_u16(vqmovn_u32(q2), vqmovn_u32(q3));
+        let res = vcombine_u8(vqmovn_u16(n_lo16), vqmovn_u16(n_hi16));
+        vst1q_u8(gray.as_mut_ptr().add(i), res);
+        i += 16;
+    }
+
+    while i < len {
+        let diff = gray[i].saturating_sub(low) as u32;
+        let boosted = (diff * (scale_q8 as u32)) >> 8;
+        gray[i] = boosted.min(255) as u8;
+        i += 1;
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SimdBenchmarkResult {
+    pub simd_backend: String,
+    pub test_pixels: usize,
+    pub simd_us: u64,
+    pub scalar_us: u64,
+    pub simd_megapixels_per_sec: f64,
+    pub speedup_vs_scalar: f64,
+}
+
+/// Benchmarks native AVX2/NEON SIMD OCR image pipeline vs scalar on a full 1920x1080 (2.07MP) receipt image!
+pub fn run_simd_benchmark() -> SimdBenchmarkResult {
+    let pixels = 1920 * 1080;
+    let mut rgb = vec![0u8; pixels * 3];
+    for i in 0..pixels {
+        rgb[i * 3] = ((i * 37) & 255) as u8;
+        rgb[i * 3 + 1] = ((i * 91 + 17) & 255) as u8;
+        rgb[i * 3 + 2] = ((i * 53 + 101) & 255) as u8;
+    }
+    let mut out_simd = vec![0u8; pixels];
+    let mut out_scalar = vec![0u8; pixels];
+
+    let t_simd = Instant::now();
+    rgb_to_gray_simd(&rgb, &mut out_simd);
+    contrast_boost_for_ocr(&mut out_simd, 130);
+    let simd_us = t_simd.elapsed().as_micros().max(1) as u64;
+
+    let t_scalar = Instant::now();
+    rgb_to_gray_scalar(&rgb, &mut out_scalar, pixels);
+    contrast_boost_scalar(&mut out_scalar, 102, ((255u32 * 256 + 26) / 52) as u16);
+    let scalar_us = t_scalar.elapsed().as_micros().max(1) as u64;
+
+    let mp_s = (pixels as f64) / (simd_us as f64);
+    let speedup = (scalar_us as f64) / (simd_us as f64);
+
+    SimdBenchmarkResult {
+        simd_backend: active_simd_backend().to_string(),
+        test_pixels: pixels,
+        simd_us,
+        scalar_us,
+        simd_megapixels_per_sec: (mp_s * 10.0).round() / 10.0,
+        speedup_vs_scalar: (speedup * 100.0).round() / 100.0,
     }
 }
 
@@ -305,6 +447,19 @@ mod tests {
         rgb_to_gray_simd(&rgb, &mut out_simd);
         rgb_to_gray_scalar(&rgb, &mut out_scalar, 67);
         assert_eq!(out_simd, out_scalar);
+    }
+
+    #[test]
+    fn test_simd_contrast_boost_matches_scalar_exact() {
+        let mut a: Vec<u8> = (0u8..=255).collect();
+        let mut b = a.clone();
+        contrast_boost_for_ocr(&mut a, 128);
+        let low = 128u8.saturating_sub(28);
+        let high = 128u8.saturating_add(24);
+        let span = (high - low) as u32;
+        let scale_q8 = ((255u32 * 256 + span / 2) / span) as u16;
+        contrast_boost_scalar(&mut b, low, scale_q8);
+        assert_eq!(a, b);
     }
 
     #[test]
