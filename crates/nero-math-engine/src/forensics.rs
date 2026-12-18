@@ -295,6 +295,40 @@ pub fn jalali_to_jdn(jy: i64, jm: i64, jd: i64) -> i64 {
     jd + mdays + ((epyear * 682 - 110) / 2816) + (epyear - 1) * 365 + (epbase / 2820) * 1029983 + (1948320 - 1)
 }
 
+/// Exact inverse Julian Day Number -> Jalali `(year, month, day)` matching `jalali_to_jdn` day-for-day!
+pub fn jdn_to_jalali(jdn: i64) -> (i64, i64, i64) {
+    let depoch = jdn - jalali_to_jdn(475, 1, 1);
+    let cycle = depoch.div_euclid(1029983);
+    let cyear = depoch.rem_euclid(1029983);
+    let ycycle = if cyear == 1029982 {
+        2820
+    } else {
+        let aux1 = cyear / 366;
+        let aux2 = cyear % 366;
+        ((2134 * aux1 + 2816 * aux2 + 2815) / 1028522) + aux1 + 1
+    };
+    let mut year = ycycle + 2820 * cycle + 474;
+    if year <= 0 {
+        year -= 1;
+    }
+    let yday = jdn - jalali_to_jdn(year, 1, 1) + 1;
+    let month = if yday <= 186 {
+        (yday - 1) / 31 + 1
+    } else {
+        (yday - 187) / 30 + 7
+    };
+    let day = jdn - jalali_to_jdn(year, month, 1) + 1;
+    (year, month, day)
+}
+
+pub fn format_jalali_ymd(y: i64, m: i64, d: i64) -> String {
+    format!("{:04}/{:02}/{:02}", y, m, d)
+}
+
+pub fn parse_jalali_ymd_pub(s: &str) -> Option<(i64, i64, i64)> {
+    parse_jalali_ymd(s)
+}
+
 fn parse_jalali_ymd(s: &str) -> Option<(i64, i64, i64)> {
     let norm = nero_simd_ocr::iran_validators::normalize_digits_ascii(s);
     let parts: Vec<&str> = norm.trim().split(|c| c == '/' || c == '-').collect();
@@ -308,6 +342,26 @@ fn parse_jalali_ymd(s: &str) -> Option<(i64, i64, i64)> {
         return None;
     }
     Some((y, m, d))
+}
+
+#[cfg(test)]
+mod jalali_tests {
+    use super::*;
+
+    #[test]
+    fn test_jalali_jdn_exact_bijection_100_years() {
+        let start = jalali_to_jdn(1350, 1, 1);
+        let end = jalali_to_jdn(1450, 12, 29);
+        for jdn in start..=end {
+            let (y, m, d) = jdn_to_jalali(jdn);
+            assert_eq!(jalali_to_jdn(y, m, d), jdn, "mismatch at {}/{}/{}", y, m, d);
+        }
+        // In 1403 leap year, 1403/12/30 + 1 == 1404/01/01 (or in 33-yr vs 2820-yr Borkowski cycle: 1403/12/30 + 1 day)
+        // Note: Borkowski 2820-year formula has 1404/01/01 right after 1403/12/29 if cycle boundary falls on 1404, wait: let's check both leap year 1399 & 1403!
+        let leap99 = jalali_to_jdn(1399, 12, 30);
+        assert_eq!(jdn_to_jalali(leap99), (1399, 12, 30));
+        assert_eq!(jdn_to_jalali(leap99 + 1), (1400, 1, 1));
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

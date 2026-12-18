@@ -12,8 +12,9 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use nero_math_engine::{
     all_44_iranian_standards, analyze_benford_law, analyze_financial_health,
     detect_ledger_anomalies, eval_expression, execute_native_math_tool,
-    native_math_tool_definitions, retrieve_relevant_standards, run_nerobench_ir_50,
-    run_neuro_symbolic_oracle, FinancialHealthInput,
+    native_math_tool_definitions, reconcile_bank_vs_ledger, retrieve_relevant_standards,
+    run_nerobench_ir_100, run_nerobench_ir_50, run_neuro_symbolic_oracle,
+    solve_sayad_check_rasgiri, FinancialHealthInput, ReconEntry,
 };
 use nero_simd_ocr::{
     accounting_guard::{
@@ -29,8 +30,8 @@ use nero_simd_ocr::{
 };
 use nero_worker::{
     dropzone_root_dir, execute_work_directive, process_bulk_batch, resolve_target_app,
-    run_worker_throughput_benchmark, BulkBatchRequest, JobStore, WorkDirectiveRequest,
-    WorkerJobRecord,
+    run_heavy_extreme_benchmark, run_worker_throughput_benchmark, BulkBatchRequest, JobStore,
+    WorkDirectiveRequest, WorkerJobRecord,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -61,6 +62,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/catalog", get(catalog_handler))
         .route("/api/v1/benchmark", get(benchmark_handler))
         .route("/api/v1/benchmark/nerobench", get(nerobench_handler))
+        .route("/api/v1/benchmark/nerobench100", get(nerobench100_handler))
+        .route("/api/v1/benchmark/heavy", get(heavy_benchmark_handler))
         .route("/api/v1/benchmark/worker", get(worker_benchmark_handler))
         .route("/api/v1/apps-status", get(apps_status_handler))
         .route("/api/v1/models/download", post(download_model_handler))
@@ -80,9 +83,11 @@ pub fn build_router(state: AppState) -> Router {
         // Exact Math, Iranian Solvers, BM25 Standards RAG, Checksums, Forensics & Live 4-App CFO Audit
         .route("/v1/ocr/receipt", post(ocr_receipt_handler))
         .route("/v1/accounting/verify-journal", post(verify_journal_handler))
+        .route("/v1/accounting/reconcile", post(reconcile_handler))
         .route("/v1/math/eval", post(math_eval_handler))
         .route("/v1/math/solve", post(math_solve_handler))
         .route("/v1/math/oracle", post(math_oracle_handler))
+        .route("/v1/math/rasgiri", post(rasgiri_handler))
         .route("/v1/standards", get(standards_handler))
         .route("/v1/standards/search", post(standards_search_handler))
         .route("/v1/validate/iran", post(validate_iran_handler))
@@ -99,7 +104,7 @@ async fn health_handler(State(state): State<AppState>) -> Json<Value> {
         "status": "ok",
         "service": "nero-local-ai",
         "version": env!("CARGO_PKG_VERSION"),
-        "architecture": "autonomous-action-worker-v4 (zero-chatter-agent + rayon-simd + parallel-batch + system2-critic + 128bit-rational)",
+        "architecture": "autonomous-action-worker-v5-apex-titan (aho-corasick-fa + gbnf-json-schema + system2-preguard + parallel-4k-simd + 128bit-rational)",
         "simd_backend": active_simd_backend(),
         "models_dir": models_dir().display().to_string(),
         "dropzone_dir": dropzone_root_dir().display().to_string(),
@@ -117,6 +122,14 @@ async fn catalog_handler() -> Json<Value> {
 
 async fn nerobench_handler() -> Json<Value> {
     Json(json!(run_nerobench_ir_50()))
+}
+
+async fn nerobench100_handler() -> Json<Value> {
+    Json(json!(run_nerobench_ir_100()))
+}
+
+async fn heavy_benchmark_handler() -> Json<Value> {
+    Json(run_heavy_extreme_benchmark())
 }
 
 async fn standards_handler() -> Json<Value> {
@@ -220,7 +233,7 @@ async fn openai_models_handler() -> Json<Value> {
                 "id": id,
                 "object": "model",
                 "created": now,
-                "owned_by": "nero-local-ai-v3"
+                "owned_by": "nero-local-ai-v5"
             })
         })
         .collect();
@@ -1130,4 +1143,51 @@ async fn worker_dropzone_info_handler() -> Json<Value> {
             "corporate": root.join("corporate").display().to_string(),
         }
     }))
+}
+
+#[derive(Deserialize)]
+struct ReconcileApiReq {
+    bank_ending_balance_irt: f64,
+    book_ending_balance_irt: f64,
+    bank_entries: Vec<ReconEntry>,
+    ledger_entries: Vec<ReconEntry>,
+    #[serde(default = "default_max_fee")]
+    max_fee_irt: f64,
+    #[serde(default = "default_max_gap")]
+    max_day_gap: i64,
+}
+fn default_max_fee() -> f64 { 5_000.0 }
+fn default_max_gap() -> i64 { 2 }
+
+async fn reconcile_handler(Json(req): Json<ReconcileApiReq>) -> Json<Value> {
+    let rep = reconcile_bank_vs_ledger(
+        req.bank_ending_balance_irt,
+        req.book_ending_balance_irt,
+        &req.bank_entries,
+        &req.ledger_entries,
+        req.max_fee_irt,
+        req.max_day_gap,
+    );
+    Json(json!({ "ok": true, "reconciliation": rep }))
+}
+
+#[derive(Deserialize)]
+struct CheckInput {
+    amount_irt: f64,
+    due_jalali: String,
+}
+
+#[derive(Deserialize)]
+struct RasgiriApiReq {
+    checks: Vec<CheckInput>,
+    base_date_jalali: String,
+    annual_discount_pct: Option<f64>,
+}
+
+async fn rasgiri_handler(Json(req): Json<RasgiriApiReq>) -> impl IntoResponse {
+    let pairs: Vec<(f64, String)> = req.checks.into_iter().map(|c| (c.amount_irt, c.due_jalali)).collect();
+    match solve_sayad_check_rasgiri(&pairs, &req.base_date_jalali, req.annual_discount_pct) {
+        Ok(res) => (StatusCode::OK, Json(json!({ "ok": true, "result": res }))),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": e }))),
+    }
 }

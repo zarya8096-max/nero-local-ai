@@ -330,7 +330,16 @@ enum ExactNumKind {
 }
 
 /// Normalizes Persian/Arabic digits, math words, and unit scales into clean evaluable expression syntax.
+/// Fast-paths pure ASCII expressions without repeated multi-pass heap allocations.
 pub fn normalize_math_text(input: &str) -> String {
+    if input.is_ascii() {
+        return if input.contains("**") {
+            input.replace("**", "^")
+        } else {
+            input.to_string()
+        };
+    }
+
     let mut s = String::with_capacity(input.len() + 32);
     for ch in input.chars() {
         let mapped = match ch {
@@ -380,9 +389,13 @@ pub fn normalize_math_text(input: &str) -> String {
         ("**", "^"),
     ];
     for (pat, rep) in replacements {
-        s = s.replace(pat, rep);
+        if s.contains(pat) {
+            s = s.replace(pat, rep);
+        }
     }
-    s = s.replace("% از", "* 0.01 *");
+    if s.contains("% از") {
+        s = s.replace("% از", "* 0.01 *");
+    }
     s
 }
 

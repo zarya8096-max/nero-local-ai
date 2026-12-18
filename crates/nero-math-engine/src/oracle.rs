@@ -5,12 +5,16 @@ use crate::forensics::{
     solve_jalali_tax_penalty, FinancialHealthInput,
 };
 use crate::rag44::retrieve_relevant_standards;
+use crate::reconcile::{reconcile_bank_vs_ledger, ReconEntry};
 use crate::solvers::{
-    all_44_iranian_standards, lookup_iranian_standard, solve_art140_and_cit, solve_breakeven,
-    solve_contractor_invoice_iran, solve_deferred_tax_std35, solve_depreciation_std11,
-    solve_fx_revaluation_std16, solve_inventory_compare_std8, solve_iran_eidi_and_severance,
-    solve_lease_std44, solve_loan_pmt, solve_npv_and_irr, solve_payroll_iran_1405, solve_vat_iran,
-    solve_wac_lcnrv_std8, solve_wacc_and_dcf, SolvedAccountingResult,
+    all_44_iranian_standards, lookup_iranian_standard, solve_art131_freelance_tax_iran,
+    solve_art140_and_cit, solve_breakeven, solve_contractor_invoice_iran, solve_deferred_tax_std35,
+    solve_depreciation_std11, solve_fx_revaluation_std16, solve_inventory_compare_std8,
+    solve_iran_eidi_and_severance, solve_lease_std44, solve_loan_pmt, solve_mirr_and_payback,
+    solve_npv_and_irr, solve_payroll_iran_1405, solve_quarterly_vat_return_iran,
+    solve_sayad_check_rasgiri, solve_std32_impairment_and_disposal, solve_std43_poc_contract,
+    solve_std44_full_amortization_schedule, solve_vat_iran, solve_wac_lcnrv_std8,
+    solve_wacc_and_dcf, SolvedAccountingResult,
 };
 use nero_simd_ocr::accounting_guard::{verify_double_entry_journal, JournalLineCheck};
 use nero_simd_ocr::iran_validators::{
@@ -257,7 +261,16 @@ pub fn run_neuro_symbolic_oracle(user_text: &str) -> OracleOutput {
         }
     }
 
-    // 7. Iranian VAT (Forward or Reverse/Inclusive 10%)
+    // 7. Iranian VAT (Quarterly Return vs Invoice VAT 10%)
+    if (t.contains("اظهارنامه فصلی") || t.contains("ارزش افزوده فصلی") || (t.contains("ارزش افزوده") && t.contains("معاف")))
+        && nums.len() >= 2
+    {
+        let taxable_s = find_number_near_keyword(t, &["فروش مشمول", "فروش"]).unwrap_or(nums[0]);
+        let exempt_s = find_number_near_keyword(t, &["معاف"]).unwrap_or(0.0);
+        let purch = find_number_near_keyword(t, &["خرید"]).unwrap_or_else(|| nums.get(1).copied().unwrap_or(0.0));
+        let prior = find_number_near_keyword(t, &["دوره قبل", "مانده"]).unwrap_or(0.0);
+        return wrap_solved(solve_quarterly_vat_return_iran(taxable_s, exempt_s, purch, prior, 10.0));
+    }
     if t.contains("ارزش افزوده") || lower.contains("vat") {
         if let Some(amount) = nums.iter().copied().find(|&x| x >= 1_000.0) {
             let rate = nums.iter().copied().find(|&x| (1.0..=30.0).contains(&x) && (x - amount).abs() > 1.0).unwrap_or(10.0);
@@ -270,6 +283,37 @@ pub fn run_neuro_symbolic_oracle(user_text: &str) -> OracleOutput {
                 || lower.contains("unvat");
             return wrap_solved(solve_vat_iran(amount, rate, is_inclusive));
         }
+    }
+
+    // 7b. Freelance / Guild Progressive Tax (Art. 131 + Art. 101)
+    if (t.contains("ماده ۱۳۱") || t.contains("ماده 131") || t.contains("مالیات مشاغل") || t.contains("مالیات فریلنس"))
+        && !nums.is_empty()
+    {
+        if let Some(profit) = nums.iter().copied().find(|&x| x >= 10_000_000.0) {
+            let exempt = find_number_near_keyword(t, &["معافیت", "ماده ۱۰۱", "ماده 101"]).filter(|&x| x >= 10_000_000.0);
+            let is_part = t.contains("مشارکت");
+            return wrap_solved(solve_art131_freelance_tax_iran(profit, exempt, is_part));
+        }
+    }
+
+    // 7c. Standard 43 Percentage-of-Completion (PoC)
+    if (t.contains("پیشرفت کار") || t.contains("استاندارد ۴۳ پیمان")) && nums.len() >= 3 {
+        let price = find_number_near_keyword(t, &["قرارداد", "پیمان", "قیمت"]).unwrap_or(nums[0]);
+        let incurred = find_number_near_keyword(t, &["واقعی", "تحمل", "تاکنون"]).unwrap_or(nums[1]);
+        let rem = find_number_near_keyword(t, &["باقی", "آتی", "برآوردی"]).unwrap_or(nums[2]);
+        let prev = find_number_near_keyword(t, &["قبلی"]).unwrap_or(0.0);
+        let billed = find_number_near_keyword(t, &["صورتحساب", "فاکتور"]).unwrap_or(incurred);
+        return wrap_solved(solve_std43_poc_contract(price, incurred, rem, prev, billed));
+    }
+
+    // 7d. Standard 32 Asset Impairment / Disposal
+    if (t.contains("کاهش ارزش دارایی") || t.contains("استاندارد ۳۲") || t.contains("مبلغ بازیافتنی")) && nums.len() >= 3 {
+        let cost = nums[0];
+        let acc = find_number_near_keyword(t, &["استهلاک انباشته", "انباشته"]).unwrap_or(0.0);
+        let fvlc = find_number_near_keyword(t, &["منصفانه"]).unwrap_or(nums[1]);
+        let viu = find_number_near_keyword(t, &["اقتصادی"]).unwrap_or(nums[2]);
+        let disp = find_number_near_keyword(t, &["فروش", "واگذاری"]);
+        return wrap_solved(solve_std32_impairment_and_disposal(cost, acc, fvlc, viu, disp));
     }
 
     // 8. Art. 105 CIT & Art. 140 Legal Reserve
@@ -486,6 +530,13 @@ pub fn native_math_tool_definitions() -> Vec<Value> {
         json!({"type":"function","function":{"name":"nero_search_44_standards","description":"BM25 semantic search across ALL 44 official Iranian National Accounting Standards (audit.org.ir).","parameters":{"type":"object","properties":{"query":{"type":"string"},"top_k":{"type":"integer"}},"required":["query"]}}}),
         json!({"type":"function","function":{"name":"nero_lookup_standard","description":"Exact lookup of any single Iranian Accounting Standard (1..=44).","parameters":{"type":"object","properties":{"number":{"type":"integer","minimum":1,"maximum":44}},"required":["number"]}}}),
         json!({"type":"function","function":{"name":"nero_verify_journal","description":"Deterministic double-entry balance and Iranian GL code verifier.","parameters":{"type":"object","properties":{"lines":{"type":"array"}},"required":["lines"]}}}),
+        json!({"type":"function","function":{"name":"nero_solve_quarterly_vat","description":"Exact Iranian Quarterly VAT return solver with exempt-sales pro-rata input credit & balanced closing journal.","parameters":{"type":"object","properties":{"sales_taxable_irt":{"type":"number"},"sales_exempt_irt":{"type":"number"},"purchases_taxable_irt":{"type":"number"},"prior_vat_credit_irt":{"type":"number"},"rate_pct":{"type":"number"}},"required":["sales_taxable_irt","purchases_taxable_irt"]}}}),
+        json!({"type":"function","function":{"name":"nero_solve_sayad_rasgiri","description":"Exact Jalali Sayad check dollar-weighted average maturity (Ras-Giri) and optional discounting PV.","parameters":{"type":"object","properties":{"checks":{"type":"array"},"base_date_jalali":{"type":"string"},"annual_discount_pct":{"type":"number"}},"required":["checks","base_date_jalali"]}}}),
+        json!({"type":"function","function":{"name":"nero_solve_std43_poc","description":"Exact Standard 43 (IFRS 15) Over-Time PoC revenue, onerous loss provision, Contract Asset (1210) / Liability (2160).","parameters":{"type":"object","properties":{"total_contract_price_irt":{"type":"number"},"cost_incurred_irt":{"type":"number"},"estimated_remaining_cost_irt":{"type":"number"},"previously_recognized_rev_irt":{"type":"number"},"billed_to_date_irt":{"type":"number"}},"required":["total_contract_price_irt","cost_incurred_irt","estimated_remaining_cost_irt"]}}}),
+        json!({"type":"function","function":{"name":"nero_solve_art131_tax","description":"Exact Iranian Art. 131 + Art. 101 progressive freelance/guild annual tax solver with balanced journal.","parameters":{"type":"object","properties":{"annual_net_profit_irt":{"type":"number"},"annual_exemption_irt":{"type":"number"},"is_partnership":{"type":"boolean"}},"required":["annual_net_profit_irt"]}}}),
+        json!({"type":"function","function":{"name":"nero_solve_std32_impairment","description":"Exact Standard 32 asset impairment and Standard 11 PPE derecognition/disposal solver.","parameters":{"type":"object","properties":{"cost_irt":{"type":"number"},"accum_depr_irt":{"type":"number"},"fair_value_less_costs_irt":{"type":"number"},"value_in_use_irt":{"type":"number"},"disposal_proceeds_irt":{"type":"number"}},"required":["cost_irt","accum_depr_irt","fair_value_less_costs_irt","value_in_use_irt"]}}}),
+        json!({"type":"function","function":{"name":"nero_solve_mirr_payback","description":"Exact Modified IRR (MIRR) and Simple/Discounted Payback period solver.","parameters":{"type":"object","properties":{"finance_rate_pct":{"type":"number"},"reinvest_rate_pct":{"type":"number"},"cash_flows":{"type":"array"}},"required":["finance_rate_pct","reinvest_rate_pct","cash_flows"]}}}),
+        json!({"type":"function","function":{"name":"nero_reconcile_bank_ledger","description":"O(N) autonomous bank-to-ledger reconciliation with fee adjustment and 1-to-N Shaparak split matching.","parameters":{"type":"object","properties":{"bank_ending_balance_irt":{"type":"number"},"book_ending_balance_irt":{"type":"number"},"bank_entries":{"type":"array"},"ledger_entries":{"type":"array"},"max_fee_irt":{"type":"number"},"max_day_gap":{"type":"integer"}},"required":["bank_ending_balance_irt","book_ending_balance_irt","bank_entries","ledger_entries"]}}}),
     ]
 }
 
@@ -678,6 +729,73 @@ pub fn execute_native_math_tool(name: &str, args: &Value) -> Result<Value, Strin
             let lines: Vec<JournalLineCheck> = serde_json::from_value(args["lines"].clone())
                 .map_err(|e| format!("خطا در ساختار خطوط سند: {}", e))?;
             Ok(json!(verify_double_entry_journal(&lines)))
+        }
+        "nero_solve_quarterly_vat" => {
+            let s_tax = args["sales_taxable_irt"].as_f64().ok_or("missing sales_taxable_irt")?;
+            let s_ex = args["sales_exempt_irt"].as_f64().unwrap_or(0.0);
+            let p_tax = args["purchases_taxable_irt"].as_f64().ok_or("missing purchases_taxable_irt")?;
+            let prior = args["prior_vat_credit_irt"].as_f64().unwrap_or(0.0);
+            let rate = args["rate_pct"].as_f64().unwrap_or(10.0);
+            Ok(json!(solve_quarterly_vat_return_iran(s_tax, s_ex, p_tax, prior, rate)))
+        }
+        "nero_solve_sayad_rasgiri" => {
+            let base = args["base_date_jalali"].as_str().ok_or("missing base_date_jalali")?;
+            let arr = args["checks"].as_array().ok_or("missing checks")?;
+            let checks: Vec<(f64, String)> = arr
+                .iter()
+                .filter_map(|c| {
+                    let amt = c["amount_irt"].as_f64()?;
+                    let dt = c["due_jalali"].as_str()?.to_string();
+                    Some((amt, dt))
+                })
+                .collect();
+            let disc = args["annual_discount_pct"].as_f64();
+            Ok(json!(solve_sayad_check_rasgiri(&checks, base, disc)?))
+        }
+        "nero_solve_std43_poc" => {
+            let price = args["total_contract_price_irt"].as_f64().ok_or("missing total_contract_price_irt")?;
+            let inc = args["cost_incurred_irt"].as_f64().ok_or("missing cost_incurred_irt")?;
+            let rem = args["estimated_remaining_cost_irt"].as_f64().ok_or("missing estimated_remaining_cost_irt")?;
+            let prev = args["previously_recognized_rev_irt"].as_f64().unwrap_or(0.0);
+            let billed = args["billed_to_date_irt"].as_f64().unwrap_or(inc);
+            Ok(json!(solve_std43_poc_contract(price, inc, rem, prev, billed)))
+        }
+        "nero_solve_art131_tax" => {
+            let profit = args["annual_net_profit_irt"].as_f64().ok_or("missing annual_net_profit_irt")?;
+            let ex = args["annual_exemption_irt"].as_f64();
+            let part = args["is_partnership"].as_bool().unwrap_or(false);
+            Ok(json!(solve_art131_freelance_tax_iran(profit, ex, part)))
+        }
+        "nero_solve_std32_impairment" => {
+            let cost = args["cost_irt"].as_f64().ok_or("missing cost_irt")?;
+            let acc = args["accum_depr_irt"].as_f64().unwrap_or(0.0);
+            let fv = args["fair_value_less_costs_irt"].as_f64().ok_or("missing fair_value_less_costs_irt")?;
+            let viu = args["value_in_use_irt"].as_f64().ok_or("missing value_in_use_irt")?;
+            let disp = args["disposal_proceeds_irt"].as_f64();
+            Ok(json!(solve_std32_impairment_and_disposal(cost, acc, fv, viu, disp)))
+        }
+        "nero_solve_mirr_payback" => {
+            let rf = args["finance_rate_pct"].as_f64().ok_or("missing finance_rate_pct")?;
+            let rr = args["reinvest_rate_pct"].as_f64().ok_or("missing reinvest_rate_pct")?;
+            let cfs: Vec<f64> = args["cash_flows"].as_array().ok_or("missing cash_flows")?.iter().filter_map(|v| v.as_f64()).collect();
+            Ok(json!(solve_mirr_and_payback(rf, rr, &cfs)))
+        }
+        "nero_reconcile_bank_ledger" => {
+            let bank_bal = args["bank_ending_balance_irt"].as_f64().ok_or("missing bank_ending_balance_irt")?;
+            let book_bal = args["book_ending_balance_irt"].as_f64().ok_or("missing book_ending_balance_irt")?;
+            let bank_entries: Vec<ReconEntry> = serde_json::from_value(args["bank_entries"].clone())
+                .map_err(|e| format!("invalid bank_entries: {}", e))?;
+            let ledger_entries: Vec<ReconEntry> = serde_json::from_value(args["ledger_entries"].clone())
+                .map_err(|e| format!("invalid ledger_entries: {}", e))?;
+            let max_fee = args["max_fee_irt"].as_f64().unwrap_or(5_000.0);
+            let max_gap = args["max_day_gap"].as_i64().unwrap_or(2);
+            Ok(json!(reconcile_bank_vs_ledger(bank_bal, book_bal, &bank_entries, &ledger_entries, max_fee, max_gap)))
+        }
+        "nero_solve_std44_schedule" => {
+            let pmt = args["monthly_payment_irt"].as_f64().ok_or("missing monthly_payment_irt")?;
+            let rate = args["annual_discount_rate_pct"].as_f64().ok_or("missing annual_discount_rate_pct")?;
+            let months = args["term_months"].as_u64().ok_or("missing term_months")? as u32;
+            Ok(json!(solve_std44_full_amortization_schedule(pmt, rate, months)))
         }
         _ => Err(format!("ابزار ناشناخته: {}", name)),
     }

@@ -1,34 +1,67 @@
 #!/usr/bin/env python3
 """
-Nero Local AI — QLoRA Fine-Tuning & GGUF Export Pipeline
-Trains a custom Persian Accounting + 44 Iranian Standards + Receipt OCR LoRA adapter
-on top of Qwen3-8B (or Qwen3-4B / Qwen2.5-VL-7B) using Unsloth and exports directly to
-llama.cpp GGUF (Q4_K_M / Q8_0) for zero-latency native AVX2/CUDA local execution!
+Nero Local AI v5.0 — QLoRA Fine-Tuning & GGUF Export Pipeline
+Trains a custom Zero-Chatter Persian Accounting + 44 Iranian Standards + Adversarial SMS + Action Planner
+LoRA adapter on Qwen3 / DeepSeek-R1 / Qwen3-VL using Unsloth and exports to llama.cpp GGUF!
 
 Usage:
   pip install unsloth datasets trl
-  python3 training/finetune_nero_lora.py --base Qwen/Qwen3-8B --quant q4_k_m
+  python3 training/finetune_nero_lora.py --preset qwen3-8b --zero-chatter --quant q4_k_m
 """
 
 import argparse
+import json
 from pathlib import Path
 
+PRESETS = {
+    "qwen3-4b": "unsloth/Qwen3-4B-unsloth-bnb-4bit",
+    "qwen3-8b": "unsloth/Qwen3-8B-unsloth-bnb-4bit",
+    "qwen3-14b": "unsloth/Qwen3-14B-unsloth-bnb-4bit",
+    "deepseek-r1-8b": "unsloth/DeepSeek-R1-0528-Qwen3-8B-unsloth-bnb-4bit",
+    "qwen3-vl-8b": "unsloth/Qwen3-VL-8B-Instruct-unsloth-bnb-4bit",
+}
+
+
+def verify_dataset(path: Path) -> int:
+    rows = []
+    with path.open("r", encoding="utf-8") as f:
+        for i, line in enumerate(f, 1):
+            line = line.strip()
+            if not line:
+                continue
+            obj = json.loads(line)
+            if "messages" not in obj or not isinstance(obj["messages"], list) or len(obj["messages"]) < 2:
+                raise ValueError(f"Invalid messages schema on line {i}")
+            rows.append(obj)
+    print(f"[OK] Verified {len(rows)} valid training conversations in {path}")
+    return len(rows)
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Fine-tune Nero Hesab Iranian Accounting GGUF model")
-    parser.add_argument("--base", default="unsloth/Qwen3-8B-unsloth-bnb-4bit", help="Base Hugging Face model")
-    parser.add_argument("--dataset", default="datasets/iranian_accounting_44_standards.jsonl", help="JSONL training dataset")
-    parser.add_argument("--out", default="output/nero-hesab-8b-gguf", help="Output GGUF directory")
-    parser.add_argument("--quant", default="q4_k_m", choices=["q4_k_m", "q5_k_m", "q8_0"], help="GGUF quantization")
-    parser.add_argument("--epochs", type=int, default=3)
+    parser = argparse.ArgumentParser(description="Fine-tune Nero Hesab Iranian Accounting GGUF model (v5.0)")
+    parser.add_argument("--preset", choices=list(PRESETS.keys()), default="qwen3-8b")
+    parser.add_argument("--base", default=None, help="Optional override Hugging Face model ID")
+    parser.add_argument("--dataset", default="datasets/iranian_accounting_44_standards.jsonl")
+    parser.add_argument("--out", default="output/nero-hesab-v5-gguf")
+    parser.add_argument("--quant", default="q4_k_m", choices=["q4_k_m", "q5_k_m", "q8_0"])
+    parser.add_argument("--epochs", type=int, default=4)
+    parser.add_argument("--zero-chatter", action="store_true", help="Filter/emphasize strict JSON action & extractor rows")
+    parser.add_argument("--verify-only", action="store_true", help="Verify dataset JSONL integrity and exit")
     args = parser.parse_args()
 
+    ds_path = Path(args.dataset)
+    verify_dataset(ds_path)
+    if args.verify_only:
+        return
+
+    base_model = args.base or PRESETS[args.preset]
     from datasets import load_dataset
     from trl import SFTTrainer
     from transformers import TrainingArguments
     from unsloth import FastLanguageModel
 
     model, tokenizer = FastLanguageModel.from_pretrained(
-        model_name=args.base,
+        model_name=base_model,
         max_seq_length=4096,
         dtype=None,
         load_in_4bit=True,
@@ -43,7 +76,11 @@ def main():
         use_gradient_checkpointing="unsloth",
     )
 
-    ds = load_dataset("json", data_files=args.dataset, split="train")
+    ds = load_dataset("json", data_files=str(ds_path), split="train")
+    if args.zero_chatter:
+        ds = ds.filter(lambda x: "{" in x["messages"][-1]["content"] or "JSON" in x["messages"][0]["content"])
+
+    split = ds.train_test_split(test_size=0.08, seed=42)
 
     def fmt(batch):
         texts = [
@@ -52,14 +89,16 @@ def main():
         ]
         return {"text": texts}
 
-    ds = ds.map(fmt, batched=True)
+    train_ds = split["train"].map(fmt, batched=True)
+    eval_ds = split["test"].map(fmt, batched=True)
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     trainer = SFTTrainer(
         model=model,
         tokenizer=tokenizer,
-        train_dataset=ds,
+        train_dataset=train_ds,
+        eval_dataset=eval_ds,
         dataset_text_field="text",
         max_seq_length=4096,
         args=TrainingArguments(
@@ -69,6 +108,7 @@ def main():
             num_train_epochs=args.epochs,
             learning_rate=2e-4,
             logging_steps=5,
+            eval_strategy="epoch",
             bf16=True,
             optim="adamw_8bit",
             save_strategy="epoch",
@@ -76,7 +116,8 @@ def main():
     )
     trainer.train()
     model.save_pretrained_gguf(str(out_dir), tokenizer, quantization_method=args.quant)
-    print(f"Exported custom Nero Accounting GGUF ({args.quant}) to {out_dir}")
+    print(f"Exported custom Nero Accounting v5.0 GGUF ({base_model} -> {args.quant}) to {out_dir}")
+
 
 if __name__ == "__main__":
     main()

@@ -26,12 +26,12 @@ pub struct JournalVerificationResult {
 /// Official Iranian General Ledger codes supported across Nero Hesab v3.2+ (Standards 1–44 + Art. 140 + DTA/DTL + Contractor Retentions)
 pub fn valid_iranian_gl_codes() -> HashSet<&'static str> {
     [
-        "1010", "1020", "1110", "1200", "1300", "1390", "1510", "1550", "1559", "1590", "1610", "1650", "1690",
-        "2100", "2120", "2130", "2140", "2150", "2160", "2170", "2180", "2190", "2200", "2210", "2310", "2320", "2350",
+        "1010", "1020", "1110", "1115", "1140", "1200", "1210", "1300", "1390", "1510", "1550", "1559", "1590", "1595", "1610", "1650", "1690",
+        "2100", "2115", "2120", "2130", "2140", "2150", "2160", "2170", "2180", "2190", "2200", "2210", "2310", "2320", "2350",
         "3100", "3150", "3200",
-        "4100", "4200", "4300", "4310",
+        "4100", "4200", "4300", "4310", "4320",
         "5100",
-        "6100", "6200", "6210", "6300", "6310", "6320", "6400", "6420", "6450", "6500",
+        "6100", "6200", "6210", "6300", "6310", "6320", "6400", "6420", "6430", "6450", "6460", "6500",
     ]
     .into_iter()
     .collect()
@@ -64,13 +64,17 @@ pub fn verify_double_entry_journal(lines: &[JournalLineCheck]) -> JournalVerific
         total_cr += ln.credit_irt.max(0.0);
 
         match ln.gl_code.as_str() {
+            "1140" => notes.push("مالیات بر ارزش افزوده خرید (اعتبار مالیاتی قابل تهاتر)".into()),
+            "1210" => notes.push("استاندارد ۴۳ (IFRS 15): دارایی قراردادی ناشی از پیشرفت کار مازاد بر صورت‌حساب".into()),
             "1390" | "6450" => notes.push("استاندارد ۸ / ۳۲: کاهش ارزش موجودی (LCNRV) یا دارایی‌ها".into()),
             "1550" | "2320" => notes.push("استاندارد ۴۴ (اجاره‌ها / IFRS 16 — لازم‌الاجرا از ۱۴۰۵): دارایی حق استفاده و بدهی اجاره".into()),
+            "1595" | "6460" => notes.push("استاندارد ۳۲: زیان و ذخیره کاهش ارزش دارایی‌های ثابت / مشهود".into()),
             "2160" => notes.push("استاندارد ۴۳ (قرارداد با مشتریان / IFRS 15 — لازم‌الاجرا از ۱۴۰۴): تعهد قراردادی / پیش‌دریافت".into()),
             "2210" | "6500" => notes.push("استاندارد ۳۵ و ماده ۱۰۵ ق.م.م: ذخیره مالیات بر درآمد شرکت‌ها (۲۵٪)".into()),
             "2310" | "6320" => notes.push("استاندارد ۳۳ و ماده ۲۴ قانون کار: ذخیره مزایای پایان خدمت (سنوات)".into()),
             "3150" => notes.push("ماده ۱۴۰ لایحه قانون تجارت: اندوخته قانونی (۵٪ سود خالص تا سقف ۱۰٪ سرمایه)".into()),
             "4310" | "6420" => notes.push("استاندارد ۱۶ (تجدیدنظرشده ۱۴۰۰): سود یا زیان تسعیر ارز".into()),
+            "4320" | "6430" => notes.push("استاندارد ۱۱: سود یا زیان واگذاری و برکناری دارایی ثابت مشهود".into()),
             _ => {}
         }
     }
@@ -199,6 +203,42 @@ pub fn audit_llm_accounting_response(response_text: &str, user_prompt: &str) -> 
     {
         issues.push(
             "نقض استاندارد ۴۴ ایران (اجاره‌ها — لازم‌الاجرا از ۱۴۰۵، جایگزین استاندارد ۲۱): باید شناسایی دارایی حق استفاده (۱۵۵۰) و بدهی اجاره (۲۳۲۰) به ارزش فعلی (PV) قید شود."
+                .to_string(),
+        );
+    }
+
+    // 4. Semantic Invariant Check — Standard 8 LIFO Ban
+    let resp_lower = response_text.to_lowercase();
+    if (resp_lower.contains("lifo") || response_text.contains("لایفو") || response_text.contains("آخرین صادره"))
+        && !(response_text.contains("ممنوع")
+            || response_text.contains("مجاز نیست")
+            || response_text.contains("غیرمجاز")
+            || response_text.contains("حذف"))
+    {
+        issues.push(
+            "نقض استاندارد ۸ ایران (حسابداری موجودی مواد و کالا): روش LIFO (لایفو) طبق استاندارد ۸ و مقررات مالیاتی ایران کاملاً ممنوع است؛ فقط FIFO یا میانگین موزون (WAC) مجاز است."
+                .to_string(),
+        );
+    }
+
+    // 5. Semantic Invariant Check — 10% VAT Rate (1403-1405 statutory rate vs outdated 9%)
+    if user_prompt.contains("ارزش افزوده")
+        && (response_text.contains("9%") || response_text.contains("۹٪") || response_text.contains("۹ درصد") || response_text.contains("9 درصد"))
+        && !(response_text.contains("10%") || response_text.contains("۱۰٪") || response_text.contains("۱۰ درصد"))
+    {
+        issues.push(
+            "خطای نرخ قانونی مالیات ارزش افزوده: نرخ استاندارد ارزش افزوده در سال‌های ۱۴۰۳ تا ۱۴۰۵ برابر ۱۰٪ (و نه ۹٪ سابق) است."
+                .to_string(),
+        );
+    }
+
+    // 6. Semantic Invariant Check — Art. 140 Commercial Code 10% Paid-in Capital Ceiling
+    if user_prompt.contains("اندوخته قانونی")
+        && (response_text.contains("بدون سقف")
+            || (user_prompt.contains("تکمیل") && response_text.contains("۵٪") && !response_text.contains("سقف ۱۰٪") && !response_text.contains("۱۰ درصد سرمایه")))
+    {
+        issues.push(
+            "نقض ماده ۱۴۰ لایحه قانونی اصلاح قسمتی از قانون تجارت: تخصیص ۵٪ اندوخته قانونی فقط تا رسیدن به سقف ۱۰٪ سرمایه ثبت‌شده الزامی است."
                 .to_string(),
         );
     }

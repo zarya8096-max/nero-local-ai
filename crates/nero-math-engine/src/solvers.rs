@@ -1378,3 +1378,672 @@ pub fn all_44_iranian_standards() -> Vec<IranianStandardEntry> {
 pub fn lookup_iranian_standard(num: u32) -> Option<IranianStandardEntry> {
     all_44_iranian_standards().into_iter().find(|s| s.number == num)
 }
+
+/// 16. Exact Iranian Quarterly Value Added Tax Return (`اظهارنامه فصلی مالیات ارزش افزوده`)
+/// Computes Output VAT (2140), Pro-Rata Creditable Input VAT (1140) when enterprise has BOTH taxable & exempt sales,
+/// Non-Creditable VAT Expense (6100), Prior Period Carryforward offset, and Net Payable / Refundable Carryforward!
+pub fn solve_quarterly_vat_return_iran(
+    sales_taxable_irt: f64,
+    sales_exempt_irt: f64,
+    purchases_taxable_irt: f64,
+    prior_vat_credit_irt: f64,
+    rate_pct: f64,
+) -> SolvedAccountingResult {
+    let r = rate_pct / 100.0;
+    let total_sales = (sales_taxable_irt + sales_exempt_irt).max(0.0);
+    let taxable_ratio = if total_sales > 0.0 {
+        (sales_taxable_irt / total_sales).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+
+    let output_vat = (sales_taxable_irt.max(0.0) * r).round();
+    let total_input_vat = (purchases_taxable_irt.max(0.0) * r).round();
+    let creditable_input_vat = (total_input_vat * taxable_ratio).round();
+    let non_creditable_vat_cost = (total_input_vat - creditable_input_vat).max(0.0).round();
+
+    let total_available_credit = creditable_input_vat + prior_vat_credit_irt.max(0.0).round();
+    let net_diff = output_vat - total_available_credit;
+    let (vat_payable, carryforward_credit) = if net_diff >= 0.0 {
+        (net_diff.round(), 0.0)
+    } else {
+        (0.0, (-net_diff).round())
+    };
+
+    let mut lines = Vec::new();
+    if output_vat > 0.0 {
+        lines.push(JournalLineCheck {
+            gl_code: "2140".into(),
+            description: "بستن بدهی مالیات بر ارزش افزوده فروش فصل".into(),
+            debit_irt: output_vat,
+            credit_irt: 0.0,
+        });
+    }
+    if non_creditable_vat_cost > 0.0 {
+        lines.push(JournalLineCheck {
+            gl_code: "6100".into(),
+            description: "هزینه ارزش افزوده خرید غیرقابل‌اعتبار (سهم فروش معاف)".into(),
+            debit_irt: non_creditable_vat_cost,
+            credit_irt: 0.0,
+        });
+    }
+    if carryforward_credit > 0.0 {
+        lines.push(JournalLineCheck {
+            gl_code: "1140".into(),
+            description: "انتقال مانده بستانکاری / اعتبار ارزش افزوده به دوره بعد".into(),
+            debit_irt: carryforward_credit,
+            credit_irt: 0.0,
+        });
+    }
+    if total_input_vat > 0.0 {
+        lines.push(JournalLineCheck {
+            gl_code: "1140".into(),
+            description: "تهاتر اعتبار مالیات بر ارزش افزوده خرید فصل".into(),
+            debit_irt: 0.0,
+            credit_irt: total_input_vat,
+        });
+    }
+    if prior_vat_credit_irt > 0.0 {
+        lines.push(JournalLineCheck {
+            gl_code: "1140".into(),
+            description: "مصرف بستانکاری ارزش افزوده از دوره قبل".into(),
+            debit_irt: 0.0,
+            credit_irt: prior_vat_credit_irt.round(),
+        });
+    }
+    if vat_payable > 0.0 {
+        lines.push(JournalLineCheck {
+            gl_code: "2150".into(),
+            description: "مانده مالیات بر ارزش افزوده قطعی قابل پرداخت فصل".into(),
+            debit_irt: 0.0,
+            credit_irt: vat_payable,
+        });
+    }
+
+    let summary_fa = format!(
+        "📑 **محاسبه دقیق اظهارنامه فصلی مالیات بر ارزش افزوده (نرخ {:.1}٪)**\n\
+         • فروش مشمول: **{} تومان** | فروش معاف: **{} تومان** (ضریب تسهیم مشمول: **{:.2}٪**)\n\
+         • ارزش افزوده فروش (کد ۲۱۴۰): **{} تومان**\n\
+         • ارزش افزوده خرید کل (کد ۱۱۴۰): **{} تومان** ← **قابل کسر (اعتبار): {} تومان** | **غیرقابل‌کسر (هزینه ۶۱۰۰): {} تومان**\n\
+         • بستانکاری منتقل‌شده از فصل قبل: **{} تومان**\n\
+         • ✅ **نتیجه اظهارنامه:** {}",
+        rate_pct,
+        format_number_f64(sales_taxable_irt),
+        format_number_f64(sales_exempt_irt),
+        taxable_ratio * 100.0,
+        format_number_f64(output_vat),
+        format_number_f64(total_input_vat),
+        format_number_f64(creditable_input_vat),
+        format_number_f64(non_creditable_vat_cost),
+        format_number_f64(prior_vat_credit_irt.round()),
+        if vat_payable > 0.0 {
+            format!("مالیات قابل پرداخت: **{} تومان**", format_number_f64(vat_payable))
+        } else {
+            format!("بستانکاری قابل انتقال به فصل بعد: **{} تومان**", format_number_f64(carryforward_credit))
+        }
+    );
+
+    finalize_with_journal(
+        "iran_quarterly_vat_return",
+        summary_fa,
+        serde_json::json!({
+            "taxable_ratio_pct": (taxable_ratio * 10000.0).round() / 100.0,
+            "output_vat_irt": output_vat,
+            "total_input_vat_irt": total_input_vat,
+            "creditable_input_vat_irt": creditable_input_vat,
+            "non_creditable_vat_cost_irt": non_creditable_vat_cost,
+            "net_vat_payable_irt": vat_payable,
+            "carryforward_credit_irt": carryforward_credit
+        }),
+        lines,
+    )
+}
+
+/// 17. Exact Iranian Sayad Check Dollar-Weighted Average Maturity (`رأس‌گیری چک‌های صیادی`) using exact Jalali calendar JDN!
+pub fn solve_sayad_check_rasgiri(
+    checks: &[(f64, String)], // (amount_irt, due_jalali)
+    base_date_jalali: &str,
+    annual_discount_pct: Option<f64>,
+) -> Result<SolvedAccountingResult, String> {
+    if checks.is_empty() {
+        return Err("حداقل یک فقره چک برای رأس‌گیری لازم است".into());
+    }
+    let (by, bm, bd) = crate::forensics::parse_jalali_ymd_pub(base_date_jalali)
+        .ok_or("فرمت تاریخ مبنا نامعتبر است (مثال: 1405/01/01)")?;
+    let base_jdn = crate::forensics::jalali_to_jdn(by, bm, bd);
+
+    let mut total_amt = 0.0f64;
+    let mut weighted_days = 0.0f64;
+    for (idx, (amt, due_str)) in checks.iter().enumerate() {
+        let (dy, dm, dd) = crate::forensics::parse_jalali_ymd_pub(due_str)
+            .ok_or_else(|| format!("تاریخ سررسید چک {} نامعتبر است: {}", idx + 1, due_str))?;
+        let d_jdn = crate::forensics::jalali_to_jdn(dy, dm, dd);
+        let delta = (d_jdn - base_jdn) as f64;
+        total_amt += *amt;
+        weighted_days += (*amt) * delta;
+    }
+    if total_amt <= 0.0 {
+        return Err("جمع مبالغ چک‌ها باید بزرگ‌تر از صفر باشد".into());
+    }
+
+    let avg_days = (weighted_days / total_amt).round() as i64;
+    let ras_jdn = base_jdn + avg_days;
+    let (ry, rm, rd) = crate::forensics::jdn_to_jalali(ras_jdn);
+    let ras_date = crate::forensics::format_jalali_ymd(ry, rm, rd);
+
+    let (present_value, discount_fee) = if let Some(rate_pct) = annual_discount_pct {
+        let r = rate_pct / 100.0;
+        let years = (avg_days.max(0) as f64) / 365.0;
+        let pv = (total_amt / (1.0 + r * years)).round();
+        (Some(pv), Some((total_amt - pv).round()))
+    } else {
+        (None, None)
+    };
+
+    let mut lines = Vec::new();
+    if let (Some(pv), Some(fee)) = (present_value, discount_fee) {
+        if fee > 0.0 {
+            lines.push(JournalLineCheck {
+                gl_code: "1010".into(),
+                description: format!("دریافت نقدی حاصل از تنزیل چک‌های صیادی (رأس {})", ras_date),
+                debit_irt: pv,
+                credit_irt: 0.0,
+            });
+            lines.push(JournalLineCheck {
+                gl_code: "6200".into(),
+                description: "هزینه تنزیل / کارمزد واگذاری اسناد دریافتنی".into(),
+                debit_irt: fee,
+                credit_irt: 0.0,
+            });
+            lines.push(JournalLineCheck {
+                gl_code: "1200".into(),
+                description: "اسناد دریافتنی / چک‌های صیادی واگذارشده".into(),
+                debit_irt: 0.0,
+                credit_irt: total_amt.round(),
+            });
+        }
+    }
+
+    let pv_note = present_value
+        .map(|pv| {
+            format!(
+                "\n• ارزش نقدی تنزیل‌یافته با نرخ {:.1}٪: **{} تومان** (هزینه تنزیل: **{} تومان**)",
+                annual_discount_pct.unwrap_or(0.0),
+                format_number_f64(pv),
+                format_number_f64(discount_fee.unwrap_or(0.0))
+            )
+        })
+        .unwrap_or_default();
+
+    let summary_fa = format!(
+        "🧾 **محاسبه دقیق رأس‌گیری چک‌های صیادی ({} فقره چک از مبنای {})**\n\
+         • جمع کل مبالغ چک‌ها: **{} تومان**\n\
+         • میانگین موزون فاصله زمانی از مبنا: **{} روز**\n\
+         • ✅ **تاریخ دقیق رأس چک‌ها (تقویم شمسی واقعی):** **{}**{}",
+        checks.len(),
+        base_date_jalali,
+        format_number_f64(total_amt.round()),
+        avg_days,
+        ras_date,
+        pv_note,
+    );
+
+    Ok(finalize_with_journal(
+        "iran_sayad_rasgiri",
+        summary_fa,
+        serde_json::json!({
+            "check_count": checks.len(),
+            "base_date_jalali": base_date_jalali,
+            "total_amount_irt": total_amt.round(),
+            "weighted_avg_days": avg_days,
+            "ras_date_jalali": ras_date,
+            "present_value_irt": present_value,
+            "discount_fee_irt": discount_fee
+        }),
+        lines,
+    ))
+}
+
+/// 18. Exact Standard 43 (IFRS 15 — effective 1404) Over-Time Percentage-of-Completion (PoC) + Onerous Loss Contract Solver
+pub fn solve_std43_poc_contract(
+    total_contract_price_irt: f64,
+    cost_incurred_irt: f64,
+    estimated_remaining_cost_irt: f64,
+    previously_recognized_rev_irt: f64,
+    billed_to_date_irt: f64,
+) -> SolvedAccountingResult {
+    let total_est_cost = (cost_incurred_irt + estimated_remaining_cost_irt).max(1.0);
+    let pct_complete = (cost_incurred_irt / total_est_cost).clamp(0.0, 1.0);
+    let cumulative_rev = (total_contract_price_irt * pct_complete).round();
+    let period_rev = (cumulative_rev - previously_recognized_rev_irt).round();
+    let expected_total_profit = total_contract_price_irt - total_est_cost;
+    let onerous_loss_provision = if expected_total_profit < 0.0 {
+        (-expected_total_profit).round()
+    } else {
+        0.0
+    };
+
+    let diff_asset_liab = (cumulative_rev - billed_to_date_irt).round();
+    let (contract_asset, contract_liability) = if diff_asset_liab >= 0.0 {
+        (diff_asset_liab, 0.0)
+    } else {
+        (0.0, -diff_asset_liab)
+    };
+
+    let mut lines = Vec::new();
+    if period_rev > 0.0 {
+        if contract_asset > 0.0 {
+            lines.push(JournalLineCheck {
+                gl_code: "1210".into(),
+                description: "دارایی قراردادی — کار گواهی‌نشده قابل شناسایی (استاندارد ۴۳)".into(),
+                debit_irt: period_rev,
+                credit_irt: 0.0,
+            });
+        } else {
+            lines.push(JournalLineCheck {
+                gl_code: "2160".into(),
+                description: "کاهش تعهد قراردادی (پیش‌دریافت) بابت پیشرفت تعهد عملکردی".into(),
+                debit_irt: period_rev,
+                credit_irt: 0.0,
+            });
+        }
+        lines.push(JournalLineCheck {
+            gl_code: "4100".into(),
+            description: format!("شناسایی درآمد قرارداد بلندمدت بر مبنای {:.2}٪ پیشرفت (IFRS 15)", pct_complete * 100.0),
+            debit_irt: 0.0,
+            credit_irt: period_rev,
+        });
+    }
+    if onerous_loss_provision > 0.0 {
+        lines.push(JournalLineCheck {
+            gl_code: "5100".into(),
+            description: "زیان قرارداد زیان‌ده پیش‌بینی‌شده (استاندارد ۴ و ۴۳)".into(),
+            debit_irt: onerous_loss_provision,
+            credit_irt: 0.0,
+        });
+        lines.push(JournalLineCheck {
+            gl_code: "2210".into(),
+            description: "ذخیره زیان قرارداد زیان‌ده".into(),
+            debit_irt: 0.0,
+            credit_irt: onerous_loss_provision,
+        });
+    }
+
+    let summary_fa = format!(
+        "🏗️ **محاسبه درآمد قراردادها بر مبنای درصد پیشرفت کار — استاندارد ۴۳ ایران (IFRS 15)**\n\
+         • مبلغ کل پیمان: **{} تومان** | کل بهای برآوردی (واقعی + آتی): **{} تومان**\n\
+         • ✅ **درصد پیشرفت کار (PoC):** **{:.2}٪**\n\
+         • ✅ **درآمد تجمعی تا پایان دوره:** **{} تومان** | **درآمد قابل شناسایی دوره جاری:** **{} تومان**\n\
+         • وضعیت ترازنامه‌ای: **{}**{}\n\
+         {}",
+        format_number_f64(total_contract_price_irt),
+        format_number_f64(total_est_cost),
+        pct_complete * 100.0,
+        format_number_f64(cumulative_rev),
+        format_number_f64(period_rev),
+        if contract_asset > 0.0 {
+            format!("دارایی قراردادی (۱۲۱۰): {} تومان", format_number_f64(contract_asset))
+        } else {
+            format!("بدهی قراردادی (۲۱۶۰): {} تومان", format_number_f64(contract_liability))
+        },
+        if onerous_loss_provision > 0.0 {
+            format!(" | ⚠️ **ذخیره قرارداد زیان‌ده: {} تومان**", format_number_f64(onerous_loss_provision))
+        } else {
+            String::new()
+        },
+        if onerous_loss_provision > 0.0 { "سند تعدیل زیان و پیشرفت صادر شد." } else { "منطبق با استاندارد ۴۳ (جایگزین استاندارد ۹)." }
+    );
+
+    finalize_with_journal(
+        "iran_std43_poc_contract",
+        summary_fa,
+        serde_json::json!({
+            "pct_complete": (pct_complete * 10000.0).round() / 100.0,
+            "total_estimated_cost_irt": total_est_cost.round(),
+            "cumulative_revenue_irt": cumulative_rev,
+            "period_revenue_irt": period_rev,
+            "contract_asset_1210_irt": contract_asset,
+            "contract_liability_2160_irt": contract_liability,
+            "onerous_loss_provision_irt": onerous_loss_provision
+        }),
+        lines,
+    )
+}
+
+/// 19. Full Month-by-Month Standard 44 (IFRS 16) Lease Amortization Schedule + Current/Non-Current Split
+pub fn solve_std44_full_amortization_schedule(
+    monthly_payment_irt: f64,
+    annual_discount_rate_pct: f64,
+    term_months: u32,
+) -> SolvedAccountingResult {
+    let base = solve_lease_std44(monthly_payment_irt, annual_discount_rate_pct, term_months);
+    let pv = base.numbers["present_value_irt"].as_f64().unwrap_or(0.0);
+    let r_m = (annual_discount_rate_pct / 100.0) / 12.0;
+    let n = term_months.max(1);
+    let monthly_depr = (pv / (n as f64)).round();
+
+    let mut bal = pv;
+    let mut rou_nbv = pv;
+    let mut rows = Vec::with_capacity(n as usize);
+    let mut year1_principal = 0.0f64;
+
+    for m in 1..=n {
+        let opening = bal.round();
+        let interest = (bal * r_m).round();
+        let principal = if m == n {
+            opening
+        } else {
+            (monthly_payment_irt - interest).round().min(opening)
+        };
+        let closing = if m == n { 0.0 } else { (opening - principal).max(0.0).round() };
+        if m <= 12 {
+            year1_principal += principal;
+        }
+        let depr = if m == n { rou_nbv.round() } else { monthly_depr.min(rou_nbv.round()) };
+        rou_nbv = (rou_nbv - depr).max(0.0);
+
+        rows.push(serde_json::json!({
+            "month": m,
+            "opening_liability_irt": opening,
+            "payment_irt": if m == n { opening + interest } else { monthly_payment_irt.round() },
+            "interest_6210_irt": interest,
+            "principal_2320_irt": principal,
+            "closing_liability_irt": closing,
+            "rou_depr_6400_irt": depr,
+            "rou_nbv_irt": rou_nbv.round()
+        }));
+        bal = closing;
+    }
+
+    let current_liab = year1_principal.round().min(pv);
+    let non_current_liab = (pv - current_liab).max(0.0).round();
+
+    let summary_fa = format!(
+        "{}\n\n📅 **جدول مستهلک کامل ({} ماه) و تفکیک ترازنامه‌ای:**\n\
+         • بدهی اجاره جاری (سررسید ۱۲ ماه آینده): **{} تومان**\n\
+         • بدهی اجاره غیرجاری (کد ۲۳۲۰): **{} تومان**\n\
+         • مانده بدهی در پایان ماه {}: **۰ تومان (تسویه دقیق قطعی)**",
+        base.summary_fa,
+        n,
+        format_number_f64(current_liab),
+        format_number_f64(non_current_liab),
+        n
+    );
+
+    finalize_with_journal(
+        "iran_std44_full_schedule",
+        summary_fa,
+        serde_json::json!({
+            "present_value_irt": pv,
+            "term_months": n,
+            "current_lease_liability_12m_irt": current_liab,
+            "non_current_lease_liability_irt": non_current_liab,
+            "final_closing_liability_irt": 0.0,
+            "schedule": rows
+        }),
+        base.journal_lines,
+    )
+}
+
+/// 20. Exact Iranian Art. 131 + Art. 101 Freelance / Guild Progressive Annual Tax Solver
+pub fn solve_art131_freelance_tax_iran(
+    annual_net_profit_irt: f64,
+    annual_exemption_irt: Option<f64>,
+    is_partnership: bool,
+) -> SolvedAccountingResult {
+    // Statutory Art. 101 annual exemption default (~200M IRT base in 1405; doubled for formal joint partnership!)
+    let base_exempt = annual_exemption_irt.unwrap_or(200_000_000.0);
+    let exempt = if is_partnership && annual_exemption_irt.is_none() {
+        base_exempt * 2.0
+    } else {
+        base_exempt
+    };
+
+    let taxable = (annual_net_profit_irt - exempt).max(0.0).round();
+    // Art. 131 brackets (Toman): 0..400M @ 15%, 400M..800M @ 20%, >800M @ 25%
+    let b1 = taxable.min(400_000_000.0);
+    let b2 = (taxable - 400_000_000.0).max(0.0).min(400_000_000.0);
+    let b3 = (taxable - 800_000_000.0).max(0.0);
+
+    let tax = (b1 * 0.15 + b2 * 0.20 + b3 * 0.25).round();
+    let net_after_tax = (annual_net_profit_irt - tax).round();
+    let etr = if annual_net_profit_irt > 1.0 {
+        (tax / annual_net_profit_irt) * 100.0
+    } else {
+        0.0
+    };
+
+    let mut lines = Vec::new();
+    if tax > 0.0 {
+        lines.push(JournalLineCheck {
+            gl_code: "6500".into(),
+            description: "مالیات بر درآمد سالانه مشاغل / فریلنس (ماده ۱۳۱ ق.م.م)".into(),
+            debit_irt: tax,
+            credit_irt: 0.0,
+        });
+        lines.push(JournalLineCheck {
+            gl_code: "2150".into(),
+            description: "بدهی مالیات مشاغل پرداختنی (تبصره ماده ۱۰۰ / اظهارنامه)".into(),
+            debit_irt: 0.0,
+            credit_irt: tax,
+        });
+    }
+
+    let summary_fa = format!(
+        "🧾 **محاسبه دقیق مالیات مشاغل و فریلنسرها (ماده ۱۳۱ و معافیت ماده ۱۰۱ ق.م.م)**\n\
+         • سود خالص سالانه: **{} تومان** | معافیت ماده ۱۰۱ ({}): **{} تومان**\n\
+         • درآمد مشمول مالیات: **{} تومان**\n\
+         • پله ۱۵٪: {} | پله ۲۰٪: {} | پله ۲۵٪: {}\n\
+         • ✅ **مالیات قطعی قابل پرداخت (ماده ۱۳۱):** **{} تومان** (نرخ مؤثر: **{:.2}٪**)\n\
+         • 💰 **سود خالص پس از مالیات:** **{} تومان**",
+        format_number_f64(annual_net_profit_irt.round()),
+        if is_partnership { "مشارکتی ۲ برابر" } else { "انفرادی" },
+        format_number_f64(exempt.round()),
+        format_number_f64(taxable),
+        format_number_f64((b1 * 0.15).round()),
+        format_number_f64((b2 * 0.20).round()),
+        format_number_f64((b3 * 0.25).round()),
+        format_number_f64(tax),
+        etr,
+        format_number_f64(net_after_tax),
+    );
+
+    finalize_with_journal(
+        "iran_art131_freelance_tax",
+        summary_fa,
+        serde_json::json!({
+            "annual_net_profit_irt": annual_net_profit_irt.round(),
+            "art101_exemption_irt": exempt.round(),
+            "taxable_income_irt": taxable,
+            "income_tax_irt": tax,
+            "net_after_tax_irt": net_after_tax,
+            "effective_tax_rate_pct": (etr * 100.0).round() / 100.0
+        }),
+        lines,
+    )
+}
+
+/// 21. Exact Standard 32 Asset Impairment & Standard 11 PPE Disposal / Derecognition Solver
+pub fn solve_std32_impairment_and_disposal(
+    cost_irt: f64,
+    accum_depr_irt: f64,
+    fair_value_less_costs_irt: f64,
+    value_in_use_irt: f64,
+    disposal_proceeds_irt: Option<f64>,
+) -> SolvedAccountingResult {
+    let carrying_before = (cost_irt - accum_depr_irt).max(0.0).round();
+    let recoverable = fair_value_less_costs_irt.max(value_in_use_irt).max(0.0).round();
+    let impairment_loss = (carrying_before - recoverable).max(0.0).round();
+    let carrying_after = (carrying_before - impairment_loss).round();
+
+    let mut lines = Vec::new();
+    let mut disposal_gain = 0.0f64;
+    let mut disposal_loss = 0.0f64;
+
+    if let Some(proceeds) = disposal_proceeds_irt {
+        // Derecognition journal under Standard 11
+        let p = proceeds.max(0.0).round();
+        let diff = p - carrying_before;
+        lines.push(JournalLineCheck {
+            gl_code: "1010".into(),
+            description: "وجوه نقد دریافتی از فروش / واگذاری دارایی ثابت".into(),
+            debit_irt: p,
+            credit_irt: 0.0,
+        });
+        if accum_depr_irt > 0.0 {
+            lines.push(JournalLineCheck {
+                gl_code: "1590".into(),
+                description: "بستن استهلاک انباشته دارایی واگذارشده (استاندارد ۱۱)".into(),
+                debit_irt: accum_depr_irt.round(),
+                credit_irt: 0.0,
+            });
+        }
+        if diff < 0.0 {
+            disposal_loss = (-diff).round();
+            lines.push(JournalLineCheck {
+                gl_code: "6430".into(),
+                description: "زیان ناشی از فروش / برکناری دارایی ثابت مشهود".into(),
+                debit_irt: disposal_loss,
+                credit_irt: 0.0,
+            });
+        } else if diff > 0.0 {
+            disposal_gain = diff.round();
+            lines.push(JournalLineCheck {
+                gl_code: "4320".into(),
+                description: "سود ناشی از فروش / واگذاری دارایی ثابت مشهود".into(),
+                debit_irt: 0.0,
+                credit_irt: disposal_gain,
+            });
+        }
+        lines.push(JournalLineCheck {
+            gl_code: "1510".into(),
+            description: "خروج بهای تمام‌شده دارایی ثابت مشهود از دفاتر".into(),
+            debit_irt: 0.0,
+            credit_irt: cost_irt.round(),
+        });
+    } else if impairment_loss > 0.0 {
+        lines.push(JournalLineCheck {
+            gl_code: "6460".into(),
+            description: "زیان کاهش ارزش دارایی ثابت مشهود (استاندارد ۳۲)".into(),
+            debit_irt: impairment_loss,
+            credit_irt: 0.0,
+        });
+        lines.push(JournalLineCheck {
+            gl_code: "1595".into(),
+            description: "ذخیره کاهش ارزش انباشته دارایی‌های ثابت".into(),
+            debit_irt: 0.0,
+            credit_irt: impairment_loss,
+        });
+    }
+
+    let summary_fa = format!(
+        "🏭 **آزمون کاهش ارزش (استاندارد ۳۲) و واگذاری دارایی ثابت (استاندارد ۱۱)**\n\
+         • ارزش دفتری قبل از آزمون (NBV): **{} تومان**\n\
+         • مبلغ بازیافتنی = max(ارزش منصفانه خالص {}، ارزش اقتصادی {}): **{} تومان**\n\
+         • ✅ **زیان کاهش ارزش (استاندارد ۳۲):** **{} تومان** ← **ارزش دفتری تعدیل‌شده: {} تومان**{}",
+        format_number_f64(carrying_before),
+        format_number_f64(fair_value_less_costs_irt),
+        format_number_f64(value_in_use_irt),
+        format_number_f64(recoverable),
+        format_number_f64(impairment_loss),
+        format_number_f64(carrying_after),
+        disposal_proceeds_irt
+            .map(|p| format!(
+                "\n• 💰 **واگذاری به مبلغ {} تومان:** {}",
+                format_number_f64(p),
+                if disposal_gain > 0.0 {
+                    format!("سود واگذاری (۴۳۲۰): **{} تومان**", format_number_f64(disposal_gain))
+                } else {
+                    format!("زیان واگذاری (۶۴۳۰): **{} تومان**", format_number_f64(disposal_loss))
+                }
+            ))
+            .unwrap_or_default()
+    );
+
+    finalize_with_journal(
+        "iran_std32_impairment_disposal",
+        summary_fa,
+        serde_json::json!({
+            "carrying_before_irt": carrying_before,
+            "recoverable_amount_irt": recoverable,
+            "impairment_loss_irt": impairment_loss,
+            "carrying_after_irt": carrying_after,
+            "disposal_gain_irt": disposal_gain,
+            "disposal_loss_irt": disposal_loss
+        }),
+        lines,
+    )
+}
+
+/// 22. Exact Modified IRR (MIRR) + Simple & Discounted Payback Period Solver (avoids non-unique multiple IRR traps!)
+pub fn solve_mirr_and_payback(
+    finance_rate_pct: f64,
+    reinvest_rate_pct: f64,
+    cash_flows: &[f64],
+) -> SolvedAccountingResult {
+    let n = cash_flows.len();
+    let rf = finance_rate_pct / 100.0;
+    let rr = reinvest_rate_pct / 100.0;
+    let periods = n.saturating_sub(1).max(1) as f64;
+
+    let mut pv_neg = 0.0f64;
+    let mut fv_pos = 0.0f64;
+    let mut cum_simple = 0.0f64;
+    let mut cum_disc = 0.0f64;
+    let mut simple_payback: Option<f64> = None;
+    let mut disc_payback: Option<f64> = None;
+
+    for (t, &cf) in cash_flows.iter().enumerate() {
+        if cf < 0.0 {
+            pv_neg += (-cf) / (1.0 + rf).powi(t as i32);
+        } else if cf > 0.0 {
+            let rem = (n.saturating_sub(1) - t) as i32;
+            fv_pos += cf * (1.0 + rr).powi(rem);
+        }
+
+        let prev_s = cum_simple;
+        cum_simple += cf;
+        if t > 0 && simple_payback.is_none() && cum_simple >= 0.0 && cf > 0.0 {
+            simple_payback = Some((t as f64 - 1.0) + (-prev_s / cf).clamp(0.0, 1.0));
+        }
+
+        let dcf = cf / (1.0 + rf).powi(t as i32);
+        let prev_d = cum_disc;
+        cum_disc += dcf;
+        if t > 0 && disc_payback.is_none() && cum_disc >= 0.0 && dcf > 0.0 {
+            disc_payback = Some((t as f64 - 1.0) + (-prev_d / dcf).clamp(0.0, 1.0));
+        }
+    }
+
+    let mirr_pct = if pv_neg > 0.0 && fv_pos > 0.0 && n >= 2 {
+        Some(((fv_pos / pv_neg).powf(1.0 / periods) - 1.0) * 100.0)
+    } else {
+        None
+    };
+
+    let summary_fa = format!(
+        "📊 **تحلیل پیشرفته سرمایه: نرخ بازده داخلی تعدیل‌شده (MIRR) و دوره بازگشت سرمایه**\n\
+         • نرخ تأمین مالی: **{:.2}٪** | نرخ سرمایه‌گذاری مجدد: **{:.2}٪**\n\
+         • ✅ **MIRR دقیق (بدون تله چندجوابی IRR):** **{}**\n\
+         • دوره بازگشت سرمایه ساده (Simple Payback): **{}**\n\
+         • دوره بازگشت سرمایه تنزیل‌شده (Discounted Payback): **{}**",
+        finance_rate_pct,
+        reinvest_rate_pct,
+        mirr_pct.map(|v| format!("{:.2}٪", v)).unwrap_or_else(|| "نامشخص".into()),
+        simple_payback.map(|y| format!("{:.2} سال", y)).unwrap_or_else(|| "بازگشت ندارد".into()),
+        disc_payback.map(|y| format!("{:.2} سال", y)).unwrap_or_else(|| "بازگشت ندارد".into()),
+    );
+
+    finalize_with_journal(
+        "mirr_payback",
+        summary_fa,
+        serde_json::json!({
+            "mirr_pct": mirr_pct.map(|v| (v * 10000.0).round() / 10000.0),
+            "pv_negatives_irt": pv_neg.round(),
+            "fv_positives_irt": fv_pos.round(),
+            "simple_payback_years": simple_payback.map(|v| (v * 100.0).round() / 100.0),
+            "discounted_payback_years": disc_payback.map(|v| (v * 100.0).round() / 100.0)
+        }),
+        Vec::new(),
+    )
+}

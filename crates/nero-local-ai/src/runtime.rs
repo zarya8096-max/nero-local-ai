@@ -208,10 +208,10 @@ impl RuntimeManager {
             "-ctk q8_0 -ctv q8_0 (KV Cache 50% RAM)".to_string(),
             "-b 2048 -ub 512 (Fast Prefill)".to_string(),
             "--cache-reuse 512 (Zero-Copy Prefix Reuse)".to_string(),
-            "--jinja (Native Zero-Chatter JSON Action + Tool Calling)".to_string(),
+            "GBNF Strict json_schema + --jinja (Zero-Chatter Deterministic Actions)".to_string(),
         ];
         if draft_ready {
-            turbo_flags.push("--model-draft Qwen3-0.6B-Q8_0 (2.5x Speculative Decode)".to_string());
+            turbo_flags.push("--model-draft Qwen3 + --draft-max 16 --draft-p-min 0.5".to_string());
         }
 
         BackendStatus {
@@ -301,7 +301,9 @@ impl RuntimeManager {
                     "--model-draft",
                     &draft_path.to_string_lossy(),
                     "--draft-max",
-                    "12",
+                    "16",
+                    "--draft-p-min",
+                    "0.5",
                     "-ngld",
                     "99",
                 ]);

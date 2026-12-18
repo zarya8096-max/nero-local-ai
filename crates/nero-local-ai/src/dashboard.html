@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>نِرو AI محلی v4.0 — مرکز عملیات خودکار و مرتب‌سازی انبوه (Action Worker Engine)</title>
+  <title>نِرو AI محلی v5.0 Apex Titan — موتور اجرایی خودکار، مرتب‌سازی انبوه و مغایرت‌گیری</title>
   <style>
     :root { --bg:#070c17; --card:#10192d; --card2:#16233d; --border:#233558; --text:#f1f5f9; --muted:#94a3b8; --accent:#10b981; --blue:#3b82f6; --amber:#f59e0b; --purple:#a855f7; --red:#ef4444; }
     * { box-sizing:border-box; }
@@ -62,8 +62,8 @@
   <div class="wrap">
     <div class="hero">
       <div>
-        <h1>⚡ نِرو AI محلی v4.0 — موتور اجرایی و مرتب‌سازی خودکار (Action Worker Engine)</h1>
-        <p>غیرچت‌بات! دستور کار، صدها پیامک بانکی، فایل اکسل/CSV یا پوشه عکس رسیدها را بده تا هم‌زمان روی همه هسته‌های CPU + SIMD + `--parallel 4` مرتب، ضدتکرار و در نِرو حساب ثبت کند.</p>
+        <h1>⚡ نِرو AI محلی v5.0 Apex Titan — موتور اجرایی و مرتب‌سازی خودکار</h1>
+        <p>غیرچت‌بات! Aho-Corasick + GBNF JSON Schema + ناظر System-2 + موتور ۱۲۸بیتی + بینایی ۴K SIMD برای اجرای مستقیم روی هر ۴ اپ نِرو حساب.</p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <span class="badge ok" id="b-status">در حال بررسی...</span>
@@ -91,12 +91,12 @@
         <button class="btn btn-run" style="margin-top:8px;" onclick="runWorkerBench()">⚡ بنچمارک ۱,۰۰۰ پیامک</button>
       </div>
       <div class="card">
-        <div class="sub">بنچمارک SIMD + دقت ۵۰سوالی ایران</div>
-        <div class="kpi" id="nb-kpi">NeroBench-IR-50</div>
-        <div class="sub" id="nb-sub">ریاضی گویا، جبر، مالیات، ۴۴ استاندارد، شبا</div>
+        <div class="sub">بنچمارک سنگین Extreme-150 + ۴K SIMD</div>
+        <div class="kpi" id="nb-kpi">NeroBench-Extreme-150</div>
+        <div class="sub" id="nb-sub">۱۰۰ حسابداری + ۵۰ پیامک + ۵۰K دسته + ۴K SIMD + ۱۰K مغایرت</div>
         <div class="row" style="margin-top:8px;">
-          <button class="btn btn-amber" onclick="runNeroBench()">🏆 تست ۵۰/۵۰</button>
-          <button class="btn btn-purple" onclick="runBench()">🚀 SIMD MP/s</button>
+          <button class="btn btn-amber" onclick="runHeavyBench()">🔥 بنچمارک سنگین (Extreme-150)</button>
+          <button class="btn btn-purple" onclick="runBench()">🚀 SIMD</button>
         </div>
       </div>
     </div>
@@ -320,6 +320,32 @@ async function runNeroBench() {
   document.getElementById('nb-sub').textContent = `تست کامل ۵۰ چالش در ${(nb.total_us/1000).toFixed(2)} ms`;
   const catSummary = Object.entries(nb.by_category).map(([k,v]) => `• ${k}: ${v.passed}/${v.total} (${v.accuracy_pct}%)`).join('\n');
   document.getElementById('wk-out').textContent = `🏆 بنچمارک NeroBench-IR-50 (${nb.passed}/${nb.total} در ${(nb.total_us/1000).toFixed(2)} ms):\n\n${catSummary}`;
+}
+
+async function runHeavyBench() {
+  document.getElementById('wk-out').textContent = '🔥 در حال اجرای بنچمارک سنگین ۷بعدی (۱۵۰ تست + ۵۰K پیامک + ۱۰۰K ریاضی + ۴K SIMD + ۱۰K مغایرت + ۱۰K RAG)...';
+  const h = await fetch('/api/v1/benchmark/heavy').then(r=>r.json());
+  const d1 = h.dim1_nerobench_ir_100;
+  const d2 = h.dim2_adversarial_iran_sms_50;
+  const d3 = h.dim3_stress_50k_sms_batch;
+  const d4 = h.dim4_stress_100k_exact_math;
+  const d5 = h.dim5_stress_4k_and_batch32_simd_vision;
+  const d6 = h.dim6_stress_10k_reconciliation_and_benford;
+  const d7 = h.dim7_stress_10k_hybrid_rag44;
+  document.getElementById('nb-kpi').textContent = `${h.nerobench_extreme_150_passed}/${h.nerobench_extreme_150_total} (${h.accuracy_pct}%)`;
+  document.getElementById('nb-sub').textContent = `کل زمان: ${h.total_benchmark_ms}ms | ۴K SIMD: ${d5.mp_per_sec} MP/s`;
+  document.getElementById('wk-kpi').textContent = `${Math.round(d3.throughput_sms_per_sec).toLocaleString()} پیامک/ثانیه`;
+  document.getElementById('wk-sub').textContent = `۵۰,۰۰۰ پیامک در ${d3.elapsed_ms}ms روی ${h.cpu_threads} رشته`;
+  document.getElementById('wk-out').textContent = [
+    `🔥 گزارش بنچمارک سنگین v5.0 Apex Titan (${h.nerobench_extreme_150_passed}/${h.nerobench_extreme_150_total} = ${h.accuracy_pct}% | زمان کل: ${h.total_benchmark_ms} ms):`,
+    `1️⃣ NeroBench-IR-100         : ${d1.passed}/${d1.total} (${d1.accuracy_pct}%) در ${d1.elapsed_ms} ms`,
+    `2️⃣ تله‌های واقعی پیامک ایران : ${d2.passed}/${d2.total} (${d2.accuracy_pct}%)`,
+    `3️⃣ استرس ۵۰,۰۰۰ پیامک انبوه  : ${Math.round(d3.throughput_sms_per_sec).toLocaleString()} پیامک/ثانیه (${d3.elapsed_ms} ms | ${d3.duplicates_removed} تکراری حذف | ${d3.transfers_paired} جفت انتقال)`,
+    `4️⃣ استرس ۱۰۰,۰۰۰ ریاضی گویا  : ${Math.round(d4.ops_per_sec).toLocaleString()} ops/sec (${d4.avg_us_per_eval} µs/eval | ${d4.exact_verified}/100,000 دقیق)`,
+    `5️⃣ پردازش تصویر ۴K SIMD      : ${d5.mp_per_sec} MP/s (${d5.speedup_vs_scalar}x سریع‌تر | Batch32: ${d5.batch32_images_per_sec} img/s)`,
+    `6️⃣ استرس ۱۰,۰۰۰ مغایرت‌گیری  : ${d6.exact_matches}/5,000 تطبیق | ${Math.round(d6.rows_per_sec).toLocaleString()} ردیف/ثانیه | تراز: ${d6.is_reconciled ? '✅ بله' : 'خیر'}`,
+    `7️⃣ استرس ۱۰,۰۰۰ RAG ۴۴استاندارد: ${Math.round(d7.queries_per_sec).toLocaleString()} پرس‌وجو/ثانیه (${d7.top1_accurate}/10,000 دقت Top-1)`
+  ].join('\n');
 }
 
 async function auditApp(app, port) {

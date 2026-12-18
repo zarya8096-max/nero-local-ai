@@ -256,7 +256,25 @@ async fn escalate_unresolved_items_parallel(
             let payload = json!({
                 "model": model,
                 "temperature": 0.02,
-                "response_format": { "type": "json_object" },
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": "nero_tx_extract",
+                        "strict": true,
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "kind": { "type": "string", "enum": ["expense", "income", "transfer"] },
+                                "amount_toman": { "type": "number" },
+                                "title": { "type": "string" },
+                                "jalali_date": { "type": ["string", "null"] },
+                                "category_hint": { "type": "string" }
+                            },
+                            "required": ["kind", "amount_toman", "title", "category_hint"],
+                            "additionalProperties": false
+                        }
+                    }
+                },
                 "chat_template_kwargs": { "enable_thinking": false },
                 "messages": [{ "role": "user", "content": user_content }]
             });
@@ -881,7 +899,33 @@ pub async fn execute_work_directive(
             let planner_payload = json!({
                 "model": model_name_text,
                 "temperature": 0.05,
-                "response_format": { "type": "json_object" },
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": "nero_action_plan",
+                        "strict": true,
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "plan_summary_fa": { "type": "string" },
+                                "actions": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "tool": { "type": "string" },
+                                            "arguments": { "type": "object" }
+                                        },
+                                        "required": ["tool", "arguments"],
+                                        "additionalProperties": false
+                                    }
+                                }
+                            },
+                            "required": ["plan_summary_fa", "actions"],
+                            "additionalProperties": false
+                        }
+                    }
+                },
                 "chat_template_kwargs": { "enable_thinking": false },
                 "messages": [
                     {
@@ -901,31 +945,57 @@ pub async fn execute_work_directive(
                         let raw = val.pointer("/choices/0/message/content").and_then(|v| v.as_str()).unwrap_or("{}");
                         if let Ok(plan) = serde_json::from_str::<Value>(raw) {
                             let mut executed = Vec::new();
+                            let mut guard_blocked = Vec::new();
                             if req.mode != "dry_run" {
                                 if let Some(actions) = plan.get("actions").and_then(|a| a.as_array()) {
                                     for act in actions.iter().take(10) {
                                         let tool = act.get("tool").and_then(|v| v.as_str()).unwrap_or("");
                                         let args = act.get("arguments").cloned().unwrap_or(json!({}));
-                                        if !tool.is_empty() {
-                                            let res = client
-                                                .post(format!("{}/agent/execute", base_api))
-                                                .json(&json!({ "tool": tool, "arguments": args }))
-                                                .send()
-                                                .await;
-                                            let ok = res.as_ref().map(|r| r.status().is_success()).unwrap_or(false);
-                                            let out_v = match res {
-                                                Ok(r) => r.json::<Value>().await.unwrap_or(json!({})),
-                                                Err(e) => json!({ "error": e.to_string() }),
-                                            };
-                                            executed.push(json!({ "tool": tool, "ok": ok, "output": out_v }));
+                                        if tool.is_empty() {
+                                            continue;
                                         }
+                                        // Pre-Execution System-2 Guard: block hallucinated tools, unbalanced journals & non-positive tx amounts!
+                                        if !tool_names.is_empty() && !tool_names.iter().any(|n| n == tool) {
+                                            guard_blocked.push(json!({ "tool": tool, "blocked_reason": "ابزار در فهرست ابزارهای زنده اپ وجود ندارد (جلوگیری از توهم)" }));
+                                            continue;
+                                        }
+                                        if tool.contains("journal") {
+                                            if let Some(lines_val) = args.get("lines") {
+                                                if let Ok(lines) = serde_json::from_value::<Vec<JournalLineCheck>>(lines_val.clone()) {
+                                                    let chk = verify_double_entry_journal(&lines);
+                                                    if !chk.valid {
+                                                        guard_blocked.push(json!({ "tool": tool, "blocked_reason": chk.errors.join(" | ") }));
+                                                        continue;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if tool.contains("transaction") {
+                                            if let Some(amt) = args.get("amount").or_else(|| args.get("amount_irt")).and_then(|v| v.as_f64()) {
+                                                if amt <= 0.0 {
+                                                    guard_blocked.push(json!({ "tool": tool, "blocked_reason": "مبلغ تراکنش باید بزرگ‌تر از صفر باشد" }));
+                                                    continue;
+                                                }
+                                            }
+                                        }
+                                        let res = client
+                                            .post(format!("{}/agent/execute", base_api))
+                                            .json(&json!({ "tool": tool, "arguments": args }))
+                                            .send()
+                                            .await;
+                                        let ok = res.as_ref().map(|r| r.status().is_success()).unwrap_or(false);
+                                        let out_v = match res {
+                                            Ok(r) => r.json::<Value>().await.unwrap_or(json!({})),
+                                            Err(e) => json!({ "error": e.to_string() }),
+                                        };
+                                        executed.push(json!({ "tool": tool, "ok": ok, "output": out_v }));
                                     }
                                 }
                             }
                             steps.push(WorkStepLog {
                                 step: "llm_action_planner".into(),
-                                status: "ok".into(),
-                                detail_fa: format!("{} اقدام خودکار از طریق API ابزارهای {} اجرا شد", executed.len(), target_app),
+                                status: if !executed.is_empty() || guard_blocked.is_empty() { "ok".into() } else { "failed".into() },
+                                detail_fa: format!("{} اقدام خودکار در {} اجرا شد | {} مورد توسط ناظر System-2 مسدود شد", executed.len(), target_app, guard_blocked.len()),
                                 elapsed_ms: t_job.elapsed().as_millis() as u64,
                             });
                             let summary = plan.get("plan_summary_fa").and_then(|v| v.as_str()).unwrap_or("برنامه عملیاتی با موفقیت اجرا شد.").to_string();
@@ -940,7 +1010,7 @@ pub async fn execute_work_directive(
                                 elapsed_ms: t_job.elapsed().as_millis() as u64,
                                 steps,
                                 summary_fa: summary,
-                                result_data: json!({ "plan": plan, "executed_actions": executed }),
+                                result_data: json!({ "plan": plan, "executed_actions": executed, "system2_guard_blocked": guard_blocked }),
                             };
                         }
                     }

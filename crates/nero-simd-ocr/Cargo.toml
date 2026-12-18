@@ -9,3 +9,4 @@ serde.workspace = true
 serde_json.workspace = true
 image.workspace = true
 rayon.workspace = true
+aho-corasick.workspace = true
