@@ -3,11 +3,12 @@ resolver = "2"
 members = [
     "crates/nero-simd-ocr",
     "crates/nero-math-engine",
+    "crates/nero-worker",
     "crates/nero-local-ai",
 ]
 
 [workspace.package]
-version = "3.0.0"
+version = "4.0.0"
 edition = "2021"
 license = "MIT"
 
@@ -25,6 +26,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 futures-util = "0.3"
 dirs = "5"
+rayon = "1.10"
 
 [profile.release]
 opt-level = 3

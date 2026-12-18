@@ -203,11 +203,12 @@ impl RuntimeManager {
         };
 
         let mut turbo_flags = vec![
+            "--parallel 4 (4x Concurrent Batch/OCR Slots)".to_string(),
             "-fa on (Flash Attention O(n))".to_string(),
             "-ctk q8_0 -ctv q8_0 (KV Cache 50% RAM)".to_string(),
             "-b 2048 -ub 512 (Fast Prefill)".to_string(),
-            "--cache-reuse 256 (Prompt Prefix Cache)".to_string(),
-            "--jinja (Native Tool Calling + Thinking)".to_string(),
+            "--cache-reuse 512 (Zero-Copy Prefix Reuse)".to_string(),
+            "--jinja (Native Zero-Chatter JSON Action + Tool Calling)".to_string(),
         ];
         if draft_ready {
             turbo_flags.push("--model-draft Qwen3-0.6B-Q8_0 (2.5x Speculative Decode)".to_string());
@@ -284,8 +285,10 @@ impl RuntimeManager {
             "512",
             "-t",
             &optimal_threads.to_string(),
+            "--parallel",
+            "4",
             "--cache-reuse",
-            "256",
+            "512",
             "--cont-batching",
             "--jinja",
         ]);

@@ -14,6 +14,7 @@ pub use iran_validators::{
 };
 pub use persian_fast::{fast_parse_persian_financial_text, FastReceiptExtraction};
 pub use simd_img::{
-    active_simd_backend, enhance_receipt_image_bytes, flat_field_shadow_normalize,
-    run_simd_benchmark, unsharp_mask_3x3, ImageEnhanceReport, SimdBenchmarkResult,
+    active_simd_backend, enhance_receipt_batch_parallel, enhance_receipt_image_bytes,
+    flat_field_shadow_normalize, run_simd_benchmark, unsharp_mask_3x3, ImageEnhanceReport,
+    SimdBenchmarkResult,
 };

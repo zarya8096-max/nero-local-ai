@@ -2,7 +2,7 @@ use crate::catalog::{curated_model_catalog, models_dir};
 use crate::hardware::detect_hardware;
 use crate::runtime::RuntimeManager;
 use axum::{
-    extract::State,
+    extract::{Path, State},
     http::StatusCode,
     response::{Html, IntoResponse},
     routing::{get, post},
@@ -27,6 +27,11 @@ use nero_simd_ocr::{
     },
     run_simd_benchmark,
 };
+use nero_worker::{
+    dropzone_root_dir, execute_work_directive, process_bulk_batch, resolve_target_app,
+    run_worker_throughput_benchmark, BulkBatchRequest, JobStore, WorkDirectiveRequest,
+    WorkerJobRecord,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -38,6 +43,7 @@ const DASHBOARD_HTML: &str = include_str!("dashboard.html");
 #[derive(Clone)]
 pub struct AppState {
     pub runtime: Arc<RuntimeManager>,
+    pub jobs: JobStore,
 }
 
 pub fn build_router(state: AppState) -> Router {
@@ -55,11 +61,19 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/v1/catalog", get(catalog_handler))
         .route("/api/v1/benchmark", get(benchmark_handler))
         .route("/api/v1/benchmark/nerobench", get(nerobench_handler))
+        .route("/api/v1/benchmark/worker", get(worker_benchmark_handler))
         .route("/api/v1/apps-status", get(apps_status_handler))
         .route("/api/v1/models/download", post(download_model_handler))
         .route("/api/v1/downloads", get(downloads_status_handler))
         .route("/api/v1/runtime/start", post(start_runtime_handler))
         .route("/api/v1/runtime/stop", post(stop_runtime_handler))
+        // High-Throughput Autonomous Action & Parallel Batch Worker Endpoints (NON-CHATBOT ENGINE!)
+        .route("/v1/worker/ingest-batch", post(worker_ingest_batch_handler))
+        .route("/v1/worker/execute", post(worker_execute_handler))
+        .route("/v1/worker/jobs", get(worker_list_jobs_handler).post(worker_queue_job_handler))
+        .route("/v1/worker/jobs/:id", get(worker_get_job_handler))
+        .route("/v1/worker/scan-dropzone", post(worker_scan_dropzone_handler))
+        .route("/v1/worker/dropzone-info", get(worker_dropzone_info_handler))
         // OpenAI-Compatible Unified Neuro-Symbolic + System-2 Critic Gateway (used by ALL 4 Nero Hesab Apps!)
         .route("/v1/models", get(openai_models_handler))
         .route("/v1/chat/completions", post(openai_chat_completions_handler))
@@ -85,9 +99,10 @@ async fn health_handler(State(state): State<AppState>) -> Json<Value> {
         "status": "ok",
         "service": "nero-local-ai",
         "version": env!("CARGO_PKG_VERSION"),
-        "architecture": "apex-neuro-symbolic-v3 (rational-i128 + system2-critic + 18-tools + shadow-simd-ocr + llama.cpp-turbo)",
+        "architecture": "autonomous-action-worker-v4 (zero-chatter-agent + rayon-simd + parallel-batch + system2-critic + 128bit-rational)",
         "simd_backend": active_simd_backend(),
         "models_dir": models_dir().display().to_string(),
+        "dropzone_dir": dropzone_root_dir().display().to_string(),
         "backend": st
     }))
 }
@@ -688,7 +703,7 @@ async fn live_app_cfo_audit_handler(
     let (bs_res, tb_res, ov_res, int_res) = tokio::join!(
         c.get(format!("{}/accounting/balance-sheet", base)).send(),
         c.get(format!("{}/accounting/trial-balance", base)).send(),
-        c.get(format!("{}/reports/overview", base)).send(),
+        c.get(format!("{}/overview", base)).send(),
         c.get(format!("{}/accounting/integrity", base)).send(),
     );
 
@@ -733,23 +748,24 @@ async fn live_app_cfo_audit_handler(
     });
 
     // Gather non-zero trial balance magnitudes for Benford & Anomaly check
-    let tb_amounts: Vec<f64> = tb
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .flat_map(|row| {
-                    [
-                        row.get("debit_total_irt").and_then(|v| v.as_f64()).unwrap_or(0.0),
-                        row.get("credit_total_irt").and_then(|v| v.as_f64()).unwrap_or(0.0),
-                    ]
-                })
-                .filter(|&x| x > 0.0)
-                .collect()
+    let tb_rows = tb.get("rows").and_then(|v| v.as_array()).or_else(|| tb.as_array()).cloned().unwrap_or_default();
+    let tb_amounts: Vec<f64> = tb_rows
+        .iter()
+        .flat_map(|row| {
+            [
+                row.get("total_debit_irt").or_else(|| row.get("debit_total_irt")).and_then(|v| v.as_f64()).unwrap_or(0.0),
+                row.get("total_credit_irt").or_else(|| row.get("credit_total_irt")).and_then(|v| v.as_f64()).unwrap_or(0.0),
+            ]
         })
-        .unwrap_or_default();
+        .filter(|&x| x > 0.0)
+        .collect();
 
     let benford = analyze_benford_law(&tb_amounts);
-    let balanced = bs.get("balanced").and_then(|v| v.as_bool()).unwrap_or(true);
+    let balanced = bs
+        .get("is_balanced")
+        .or_else(|| bs.get("balanced"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
     let score = integrity.get("score").and_then(|v| v.as_u64()).unwrap_or(100);
 
     let audit_summary_fa = format!(
@@ -952,4 +968,166 @@ async fn start_runtime_handler(
 async fn stop_runtime_handler(State(state): State<AppState>) -> Json<Value> {
     state.runtime.stop_all().await;
     Json(json!({ "ok": true, "message": "تمام موتورهای llama.cpp متوقف شدند" }))
+}
+
+// =========================================================================
+// AUTONOMOUS ACTION WORKER & PARALLEL BATCH ORGANIZING HANDLERS (v4.0)
+// =========================================================================
+
+async fn worker_benchmark_handler() -> Json<Value> {
+    Json(run_worker_throughput_benchmark(1000))
+}
+
+async fn worker_ingest_batch_handler(Json(req): Json<BulkBatchRequest>) -> Json<Value> {
+    let rep = process_bulk_batch(&req, None, &std::collections::HashSet::new());
+    Json(json!({ "ok": true, "report": rep }))
+}
+
+fn resolve_runtime_endpoints<'a>(
+    st: &'a crate::runtime::BackendStatus,
+) -> (Option<&'a str>, Option<&'a str>, String, String) {
+    let (acc_model, vis_model) = if st.active_backend == "ollama_bridge" {
+        (
+            pick_best_bridge_model(&st.ollama_models, false, true),
+            pick_best_bridge_model(&st.ollama_models, true, false),
+        )
+    } else if st.active_backend == "lm_studio_bridge" {
+        (
+            pick_best_bridge_model(&st.lm_studio_models, false, true),
+            pick_best_bridge_model(&st.lm_studio_models, true, false),
+        )
+    } else {
+        ("nero-accounting-auto".to_string(), "nero-ocr-vision".to_string())
+    };
+    (st.accounting_endpoint.as_deref(), st.ocr_endpoint.as_deref(), acc_model, vis_model)
+}
+
+async fn worker_execute_handler(
+    State(state): State<AppState>,
+    Json(req): Json<WorkDirectiveRequest>,
+) -> Json<Value> {
+    let st = state.runtime.status().await;
+    let (llm_ep, ocr_ep, acc_model, vis_model) = resolve_runtime_endpoints(&st);
+    let rec = execute_work_directive(
+        &state.runtime.client,
+        llm_ep,
+        ocr_ep,
+        &acc_model,
+        &vis_model,
+        req,
+    )
+    .await;
+    state.jobs.upsert(rec.clone()).await;
+    Json(json!({ "ok": true, "job": rec }))
+}
+
+async fn worker_queue_job_handler(
+    State(state): State<AppState>,
+    Json(req): Json<WorkDirectiveRequest>,
+) -> Json<Value> {
+    let job_id = format!("job-{}", chrono::Utc::now().timestamp_millis());
+    let (app, port, _) = resolve_target_app(&state.runtime.client, &req.target_app, req.port).await;
+    let initial = WorkerJobRecord {
+        job_id: job_id.clone(),
+        directive: req.directive.clone(),
+        target_app: app,
+        target_port: port,
+        mode: req.mode.clone(),
+        status: "running".into(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+        elapsed_ms: 0,
+        steps: Vec::new(),
+        summary_fa: "در حال اجرای عملیات خودکار در پس‌زمینه...".into(),
+        result_data: Value::Null,
+    };
+    state.jobs.upsert(initial).await;
+
+    let st_clone = state.clone();
+    let jid_bg = job_id.clone();
+    tokio::spawn(async move {
+        let rt_st = st_clone.runtime.status().await;
+        let (llm_ep, ocr_ep, acc_model, vis_model) = resolve_runtime_endpoints(&rt_st);
+        let mut rec = execute_work_directive(
+            &st_clone.runtime.client,
+            llm_ep,
+            ocr_ep,
+            &acc_model,
+            &vis_model,
+            req,
+        )
+        .await;
+        rec.job_id = jid_bg;
+        st_clone.jobs.upsert(rec).await;
+    });
+
+    Json(json!({ "ok": true, "job_id": job_id, "status": "running" }))
+}
+
+async fn worker_list_jobs_handler(State(state): State<AppState>) -> Json<Value> {
+    Json(json!({ "ok": true, "jobs": state.jobs.list().await }))
+}
+
+async fn worker_get_job_handler(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    match state.jobs.get(&id).await {
+        Some(job) => (StatusCode::OK, Json(json!({ "ok": true, "job": job }))),
+        None => (StatusCode::NOT_FOUND, Json(json!({ "ok": false, "error": "کار یافت نشد" }))),
+    }
+}
+
+#[derive(Deserialize)]
+struct DropzoneScanReq {
+    #[serde(default = "default_auto_dz")]
+    target_app: String,
+    port: Option<u16>,
+    #[serde(default = "default_stage_dz")]
+    mode: String,
+    dropzone_path: Option<String>,
+}
+fn default_auto_dz() -> String { "auto".into() }
+fn default_stage_dz() -> String { "stage_import".into() }
+
+async fn worker_scan_dropzone_handler(
+    State(state): State<AppState>,
+    Json(req): Json<DropzoneScanReq>,
+) -> Json<Value> {
+    let wreq = WorkDirectiveRequest {
+        directive: "اسکن فوری و مرتب‌سازی پوشه Dropzone".into(),
+        target_app: req.target_app,
+        port: req.port,
+        mode: req.mode,
+        raw_texts: Vec::new(),
+        csv_content: None,
+        images: Vec::new(),
+        dropzone_path: req.dropzone_path,
+    };
+    let st = state.runtime.status().await;
+    let (llm_ep, ocr_ep, acc_model, vis_model) = resolve_runtime_endpoints(&st);
+    let rec = execute_work_directive(
+        &state.runtime.client,
+        llm_ep,
+        ocr_ep,
+        &acc_model,
+        &vis_model,
+        wreq,
+    )
+    .await;
+    state.jobs.upsert(rec.clone()).await;
+    Json(json!({ "ok": true, "job": rec }))
+}
+
+async fn worker_dropzone_info_handler() -> Json<Value> {
+    let root = dropzone_root_dir();
+    Json(json!({
+        "ok": true,
+        "root": root.display().to_string(),
+        "apps": {
+            "personal": root.join("personal").display().to_string(),
+            "freelance": root.join("freelance").display().to_string(),
+            "business": root.join("business").display().to_string(),
+            "corporate": root.join("corporate").display().to_string(),
+        }
+    }))
 }

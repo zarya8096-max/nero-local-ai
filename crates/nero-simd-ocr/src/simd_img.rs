@@ -1,4 +1,5 @@
 use image::{GrayImage, ImageFormat, RgbImage};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 use std::time::Instant;
@@ -40,11 +41,28 @@ pub fn active_simd_backend() -> &'static str {
     }
 }
 
-/// High-speed BT.601 fixed-point RGB -> Grayscale luminance kernel:
+/// High-speed multi-core BT.601 fixed-point RGB -> Grayscale luminance kernel:
 /// Y = (77*R + 150*G + 29*B) >> 8
-/// Dispatches to explicit x86_64 AVX2, aarch64 NEON, or portable unrolled fallback.
+/// Dispatches across ALL CPU cores via `rayon` on large images (>= 65,536 pixels) AND uses AVX2/NEON per chunk!
 pub fn rgb_to_gray_simd(rgb: &[u8], out: &mut [u8]) {
     let pixel_count = (rgb.len() / 3).min(out.len());
+    if pixel_count >= 65_536 {
+        let chunk_px = (pixel_count / rayon::current_num_threads().max(1)).max(16_384);
+        let chunk_px = (chunk_px + 15) & !15; // keep 16-pixel alignment
+        out[..pixel_count]
+            .par_chunks_mut(chunk_px)
+            .enumerate()
+            .for_each(|(idx, dst)| {
+                let start_px = idx * chunk_px;
+                let src = &rgb[start_px * 3..(start_px + dst.len()) * 3];
+                rgb_to_gray_simd_single(src, dst, dst.len());
+            });
+        return;
+    }
+    rgb_to_gray_simd_single(rgb, out, pixel_count);
+}
+
+fn rgb_to_gray_simd_single(rgb: &[u8], out: &mut [u8], pixel_count: usize) {
 
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     {
@@ -221,13 +239,24 @@ pub fn compute_otsu_threshold(gray: &[u8]) -> (u8, f32) {
 
 /// Hardware SIMD-accelerated soft-threshold contrast boost tailored for Persian RTL receipts & bank SMS screenshots:
 /// preserves anti-aliased strokes and dots (نقطه‌ها) of Persian connected letters while eliminating faded thermal paper noise!
-/// Dispatches to explicit x86_64 AVX2 (16 pixels/step), aarch64 NEON (16 pixels/step), or scalar fallback.
+/// Dispatches across ALL CPU cores (`rayon`) AND uses AVX2 (256-bit) / NEON (128-bit) per chunk.
 pub fn contrast_boost_for_ocr(gray: &mut [u8], threshold: u8) {
     let low = threshold.saturating_sub(28);
     let high = threshold.saturating_add(24).min(255);
     let span = high.saturating_sub(low).max(1) as u32;
-    // Fixed-point Q8 multiplier: scale = round(255 * 256 / span) so (diff * scale) >> 8 clamps to 0..=255
     let scale_q8 = ((255u32 * 256u32 + span / 2) / span).min(65535) as u16;
+
+    if gray.len() >= 65_536 {
+        let chunk_px = ((gray.len() / rayon::current_num_threads().max(1)).max(16_384) + 15) & !15;
+        gray.par_chunks_mut(chunk_px).for_each(|chunk| {
+            contrast_boost_single(chunk, low, scale_q8);
+        });
+        return;
+    }
+    contrast_boost_single(gray, low, scale_q8);
+}
+
+fn contrast_boost_single(gray: &mut [u8], low: u8, scale_q8: u16) {
 
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     {
@@ -425,12 +454,38 @@ pub fn flat_field_shadow_normalize(gray: &mut [u8], width: usize, height: usize,
     }
 }
 
-/// Fast 3x3 Unsharp Masking tailored to crisp up thin Persian cursive strokes and dots (نقطه‌ها) before Vision OCR!
+/// Fast multi-core 3x3 Unsharp Masking tailored to crisp up thin Persian cursive strokes and dots (نقطه‌ها) before Vision OCR!
 pub fn unsharp_mask_3x3(gray: &mut [u8], width: usize, height: usize) {
     if width < 3 || height < 3 || gray.len() < width * height {
         return;
     }
     let src = gray.to_vec();
+    if width * height >= 65_536 {
+        gray.par_chunks_mut(width).enumerate().for_each(|(y, dst_row)| {
+            if y == 0 || y >= height - 1 {
+                return;
+            }
+            let up = (y - 1) * width;
+            let mid = y * width;
+            let dn = (y + 1) * width;
+            for x in 1..(width - 1) {
+                let blur = (src[up + x - 1] as i32
+                    + 2 * src[up + x] as i32
+                    + src[up + x + 1] as i32
+                    + 2 * src[mid + x - 1] as i32
+                    + 4 * src[mid + x] as i32
+                    + 2 * src[mid + x + 1] as i32
+                    + src[dn + x - 1] as i32
+                    + 2 * src[dn + x] as i32
+                    + src[dn + x + 1] as i32)
+                    >> 4;
+                let orig = src[mid + x] as i32;
+                let sharp = orig + (((orig - blur) * 5) >> 3);
+                dst_row[x] = sharp.clamp(0, 255) as u8;
+            }
+        });
+        return;
+    }
     for y in 1..(height - 1) {
         let up = (y - 1) * width;
         let mid = y * width;
@@ -451,6 +506,11 @@ pub fn unsharp_mask_3x3(gray: &mut [u8], width: usize, height: usize) {
             gray[mid + x] = sharp.clamp(0, 255) as u8;
         }
     }
+}
+
+/// Multi-core parallel batch enhancer for processing 10s-100s of receipt/POS/SMS photos simultaneously across ALL CPU cores + SIMD!
+pub fn enhance_receipt_batch_parallel(images: &[&[u8]]) -> Vec<Result<ImageEnhanceReport, String>> {
+    images.par_iter().map(|bytes| enhance_receipt_image_bytes(bytes)).collect()
 }
 
 /// Full receipt/invoice/screenshot OCR preprocessor v3:
@@ -564,6 +624,26 @@ mod tests {
         assert!(rep.shadow_normalized);
         assert!(rep.sharpened);
         assert!(!rep.enhanced_png_bytes.is_empty());
+    }
+
+    #[test]
+    fn test_parallel_batch_simd_receipt_enhancement() {
+        let mut img = RgbImage::from_pixel(96, 96, image::Rgb([238, 238, 238]));
+        for y in 30..50 {
+            for x in 20..76 {
+                img.put_pixel(x, y, image::Rgb([25, 25, 25]));
+            }
+        }
+        let mut raw_png = Vec::new();
+        img.write_to(&mut Cursor::new(&mut raw_png), ImageFormat::Png).unwrap();
+        let batch: Vec<&[u8]> = vec![raw_png.as_slice(); 8];
+        let results = enhance_receipt_batch_parallel(&batch);
+        assert_eq!(results.len(), 8);
+        for res in results {
+            let rep = res.unwrap();
+            assert!(rep.shadow_normalized);
+            assert!(rep.sharpened);
+        }
     }
 
     #[test]

@@ -1,0 +1,19 @@
+[package]
+name = "nero-worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Autonomous multi-core parallel batch organizer, deduplicator, transfer-pairer, dropzone autopilot, and 4-app action executor for Nero Local AI"
+
+[dependencies]
+nero-simd-ocr = { path = "../nero-simd-ocr" }
+nero-math-engine = { path = "../nero-math-engine" }
+serde.workspace = true
+serde_json.workspace = true
+rayon.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+base64.workspace = true
+chrono.workspace = true
+dirs.workspace = true
+futures-util.workspace = true

@@ -22,21 +22,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .unwrap_or(4790);
 
     let hw = hardware::detect_hardware();
+    let dropzone = nero_worker::dropzone_root_dir();
     tracing::info!(
-        "Starting Nero Local AI v{} on {}:{} | SIMD={} | RAM={}GB | GPU={:?}",
+        "Starting Nero Local AI v{} (Autonomous Action Worker) on {}:{} | SIMD={} | RAM={}GB | GPU={:?} | Dropzone={}",
         env!("CARGO_PKG_VERSION"),
         host,
         port,
         hw.simd_backend,
         hw.total_ram_gb,
-        hw.gpu_name
+        hw.gpu_name,
+        dropzone.display()
     );
 
     let runtime = RuntimeManager::new();
-    let app = server::build_router(server::AppState { runtime });
+    let jobs = nero_worker::JobStore::new();
+    let app = server::build_router(server::AppState { runtime, jobs });
     let addr: SocketAddr = format!("{}:{}", host, port).parse()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    tracing::info!("Nero Local AI Control Panel & OpenAI Gateway ready at http://{}", addr);
+    tracing::info!("Nero Local AI Action Worker & OpenAI Gateway ready at http://{}", addr);
     axum::serve(listener, app).await?;
     Ok(())
 }

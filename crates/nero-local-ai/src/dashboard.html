@@ -3,123 +3,161 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>نِرو AI محلی v3.0 Apex — موتور نورو-سمبولیک CFO + ریاضی گویا + ناظر System-2</title>
+  <title>نِرو AI محلی v4.0 — مرکز عملیات خودکار و مرتب‌سازی انبوه (Action Worker Engine)</title>
   <style>
-    :root { --bg:#070c17; --card:#10192d; --card2:#16233d; --border:#233558; --text:#f1f5f9; --muted:#94a3b8; --accent:#10b981; --blue:#3b82f6; --amber:#f59e0b; --purple:#a855f7; }
+    :root { --bg:#070c17; --card:#10192d; --card2:#16233d; --border:#233558; --text:#f1f5f9; --muted:#94a3b8; --accent:#10b981; --blue:#3b82f6; --amber:#f59e0b; --purple:#a855f7; --red:#ef4444; }
     * { box-sizing:border-box; }
     body { margin:0; font-family: system-ui, -apple-system, 'Segoe UI', Tahoma, sans-serif; background: radial-gradient(circle at top right, #16284d 0%, #070c17 65%); color:var(--text); line-height:1.65; }
-    .wrap { max-width:1280px; margin:0 auto; padding:24px; }
-    .hero { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:16px; padding:22px 26px; background:linear-gradient(135deg, rgba(16,185,129,0.18), rgba(59,130,246,0.15), rgba(168,85,247,0.15)); border:1px solid var(--border); border-radius:20px; margin-bottom:20px; }
-    .hero h1 { margin:0; font-size:23px; font-weight:900; }
+    .wrap { max-width:1300px; margin:0 auto; padding:24px; }
+    .hero { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:16px; padding:22px 26px; background:linear-gradient(135deg, rgba(16,185,129,0.2), rgba(59,130,246,0.16), rgba(168,85,247,0.15)); border:1px solid var(--border); border-radius:20px; margin-bottom:20px; }
+    .hero h1 { margin:0; font-size:22px; font-weight:900; }
     .hero p { margin:5px 0 0; color:var(--muted); font-size:13px; }
     .badge { display:inline-flex; align-items:center; gap:6px; padding:5px 12px; border-radius:999px; font-size:12px; font-weight:700; border:1px solid var(--border); background:rgba(15,23,42,.75); }
     .badge.ok { color:#34d399; border-color:rgba(16,185,129,.45); }
     .badge.blue { color:#60a5fa; border-color:rgba(59,130,246,.45); }
     .badge.amber { color:#fbbf24; border-color:rgba(245,158,11,.45); }
     .badge.purple { color:#c084fc; border-color:rgba(168,85,247,.45); }
-    .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:14px; margin-bottom:20px; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:14px; margin-bottom:20px; }
     .card { background:var(--card); border:1px solid var(--border); border-radius:16px; padding:18px; }
-    .card h2 { margin:0 0 12px; font-size:16px; display:flex; align-items:center; justify-content:space-between; gap:8px; }
-    .kpi { font-size:20px; font-weight:900; margin-top:4px; }
+    .card h2 { margin:0 0 12px; font-size:16px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+    .kpi { font-size:19px; font-weight:900; margin-top:4px; }
     .sub { font-size:12px; color:var(--muted); }
-    .apps { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:10px; }
+    .apps { display:grid; grid-template-columns:repeat(auto-fit, minmax(250px, 1fr)); gap:10px; }
     .app-pill { display:flex; align-items:center; justify-content:space-between; padding:10px 14px; border-radius:12px; background:var(--card2); border:1px solid var(--border); font-size:13px; gap:8px; }
     .dot { width:9px; height:9px; border-radius:50%; display:inline-block; margin-left:6px; }
     .dot.on { background:#10b981; box-shadow:0 0 8px #10b981; }
     .dot.off { background:#475569; }
-    .lab-box { display:grid; grid-template-columns: 1fr; gap:12px; }
-    .presets { display:flex; flex-wrap:wrap; gap:8px; }
+    .presets { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; }
     .chip { border:1px solid var(--border); background:var(--card2); color:#e2e8f0; border-radius:999px; padding:5px 12px; font-size:12px; cursor:pointer; }
     .chip:hover { border-color:var(--accent); color:#34d399; }
-    input { width:100%; background:#0a1222; border:1px solid var(--border); color:var(--text); border-radius:12px; padding:12px; font-family:inherit; font-size:13px; }
-    pre.out { background:#060b16; border:1px solid #1e3154; border-radius:12px; padding:14px; white-space:pre-wrap; font-family:inherit; font-size:13px; color:#e2e8f0; margin:0; min-height:70px; max-height:360px; overflow:auto; }
-    .models { display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:14px; margin-top:12px; }
+    input, textarea, select { width:100%; background:#0a1222; border:1px solid var(--border); color:var(--text); border-radius:12px; padding:10px 12px; font-family:inherit; font-size:13px; }
+    textarea { min-height:110px; resize:vertical; }
+    .controls { display:grid; grid-template-columns: 1fr 220px 220px auto; gap:10px; margin-bottom:10px; }
+    @media(max-width:900px) { .controls { grid-template-columns: 1fr; } }
+    pre.out { background:#060b16; border:1px solid #1e3154; border-radius:12px; padding:14px; white-space:pre-wrap; font-family:inherit; font-size:13px; color:#e2e8f0; margin:10px 0 0; min-height:70px; max-height:360px; overflow:auto; }
+    .steps { display:flex; flex-direction:column; gap:6px; margin-top:10px; }
+    .step-row { display:flex; align-items:center; justify-content:space-between; background:#0b1326; border:1px solid var(--border); border-radius:10px; padding:8px 12px; font-size:12px; }
+    .models { display:grid; grid-template-columns:repeat(auto-fit, minmax(330px, 1fr)); gap:14px; margin-top:12px; }
     .model { background:var(--card2); border:1px solid var(--border); border-radius:14px; padding:16px; display:flex; flex-direction:column; justify-content:space-between; gap:10px; }
     .model h3 { margin:0; font-size:14px; }
     .model p { margin:6px 0 0; font-size:12px; color:var(--muted); }
     .meta { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
-    .btn { border:none; border-radius:10px; padding:8px 13px; font-weight:700; font-size:12px; cursor:pointer; color:#fff; transition:.15s; }
+    .btn { border:none; border-radius:10px; padding:9px 14px; font-weight:700; font-size:12px; cursor:pointer; color:#fff; transition:.15s; white-space:nowrap; }
     .btn:hover { opacity:.92; transform:translateY(-1px); }
     .btn-dl { background:var(--blue); }
     .btn-run { background:var(--accent); color:#042f2e; }
-    .btn-stop { background:#ef4444; }
+    .btn-stop { background:var(--red); }
     .btn-purple { background:var(--purple); }
     .btn-amber { background:var(--amber); color:#1e1b0a; }
     .code { font-family: ui-monospace, Consolas, monospace; background:#091020; border:1px solid var(--border); padding:3px 7px; border-radius:6px; font-size:11px; direction:ltr; display:inline-block; }
     .row { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
     .bar { height:6px; border-radius:999px; background:#0b1324; overflow:hidden; margin-top:6px; }
     .bar > div { height:100%; background:linear-gradient(90deg,#10b981,#3b82f6); }
+    table { width:100%; border-collapse:collapse; margin-top:10px; font-size:12px; }
+    th, td { border:1px solid var(--border); padding:7px 10px; text-align:right; }
+    th { background:#0c1528; color:#94a3b8; }
   </style>
 </head>
 <body>
   <div class="wrap">
     <div class="hero">
       <div>
-        <h1>👑 نِرو AI محلی v3.0 Apex — موتور نورو-سمبولیک CFO + ریاضی گویا + ناظر System-2</h1>
-        <p>قدرتمندتر از مدل‌های ابری در حسابداری ایران: ریاضی گویا ۱۲۸بیتی + جبر خطی + ۲۰ حلال مالیاتی/قانون کار/استانداردها + ناظر خوداصلاح‌گر System-2 + بنفورد + حذف سایه SIMD</p>
+        <h1>⚡ نِرو AI محلی v4.0 — موتور اجرایی و مرتب‌سازی خودکار (Action Worker Engine)</h1>
+        <p>غیرچت‌بات! دستور کار، صدها پیامک بانکی، فایل اکسل/CSV یا پوشه عکس رسیدها را بده تا هم‌زمان روی همه هسته‌های CPU + SIMD + `--parallel 4` مرتب، ضدتکرار و در نِرو حساب ثبت کند.</p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <span class="badge ok" id="b-status">در حال بررسی...</span>
         <span class="badge blue" id="b-simd">SIMD...</span>
         <span class="badge purple" id="b-draft">Speculative...</span>
-        <span class="badge amber">API: <span class="code">http://127.0.0.1:4790/v1</span></span>
+        <span class="badge amber">Worker API: <span class="code">http://127.0.0.1:4790/v1/worker</span></span>
       </div>
     </div>
 
     <div class="grid">
       <div class="card">
-        <div class="sub">سخت‌افزار و شتاب برداری</div>
+        <div class="sub">سخت‌افزار و هسته‌های موازی</div>
         <div class="kpi" id="hw-cpu">...</div>
         <div class="sub" id="hw-gpu">...</div>
       </div>
       <div class="card">
-        <div class="sub">موتور فعال + ناظر System-2</div>
+        <div class="sub">موتور اجرایی + ۴ اسلات هم‌زمان</div>
         <div class="kpi" id="eng-active">...</div>
         <div class="sub" id="eng-detail">...</div>
       </div>
       <div class="card">
-        <div class="sub">بنچمارک سخت‌افزار (AVX2/NEON + i128)</div>
-        <div class="kpi" id="bench-kpi">آماده تست</div>
-        <div class="sub" id="bench-sub">سرعت پردازش تصویر و ریاضی</div>
-        <button class="btn btn-purple" style="margin-top:8px;" onclick="runBench()">🚀 بنچمارک سرعت SIMD + ریاضی</button>
+        <div class="sub">سرعت مرتب‌سازی انبوه (۱,۰۰۰ پیامک)</div>
+        <div class="kpi" id="wk-kpi">آماده بنچمارک</div>
+        <div class="sub" id="wk-sub">موازی‌سازی روی تمام هسته‌های CPU</div>
+        <button class="btn btn-run" style="margin-top:8px;" onclick="runWorkerBench()">⚡ بنچمارک ۱,۰۰۰ پیامک</button>
       </div>
       <div class="card">
-        <div class="sub">آزمون سنگین ۵۰سوالی حوزه ایران (NeroBench-IR-50)</div>
-        <div class="kpi" id="nb-kpi">۵۰ چالش تخصصی</div>
-        <div class="sub" id="nb-sub">ریاضی گویا، جبر، مالیات ۱۴۰۵، ۴۴ استاندارد، بنفورد، شبا</div>
-        <button class="btn btn-amber" style="margin-top:8px;" onclick="runNeroBench()">🏆 اجرای NeroBench-IR-50</button>
+        <div class="sub">بنچمارک SIMD + دقت ۵۰سوالی ایران</div>
+        <div class="kpi" id="nb-kpi">NeroBench-IR-50</div>
+        <div class="sub" id="nb-sub">ریاضی گویا، جبر، مالیات، ۴۴ استاندارد، شبا</div>
+        <div class="row" style="margin-top:8px;">
+          <button class="btn btn-amber" onclick="runNeroBench()">🏆 تست ۵۰/۵۰</button>
+          <button class="btn btn-purple" onclick="runBench()">🚀 SIMD MP/s</button>
+        </div>
       </div>
     </div>
 
-    <div class="card" style="margin-bottom:20px;">
-      <h2>🧮 آزمایشگاه زنده CFO: ریاضی گویا، جبر، قانون کار، مالیات، ۴۴ استاندارد (BM25) و ممیزی</h2>
-      <div class="lab-box">
-        <div class="presets">
-          <button class="chip" onclick="setQ('(۱۰/۳) * ۳۰۰ میلیون')">کسر گویا بدون خطا (۱۰/۳ × ۳۰۰M)</button>
-          <button class="chip" onclick="setQ('2x + 3y = 140 ; x - y = 10')">دستگاه معادلات خطی (2x+3y=140)</button>
-          <button class="chip" onclick="setQ('صورت‌وضعیت پیمانکاری ۱۰۰ میلیون تومان ماده ۳۸ چقدر خالص میشه؟')">صورت‌وضعیت پیمانکاری ماده ۳۸</button>
-          <button class="chip" onclick="setQ('عیدی و سنوات حقوق پایه ۲۵ میلیون با ۳ سال سابقه و ۳۶۵ روز کارکرد')">عیدی و سنوات قانون کار</button>
-          <button class="chip" onclick="setQ('مالیات انتقالی استاندارد ۳۵ سود حسابداری ۱۰۰ میلیون تفاوت کاهنده ۴۰ میلیون')">استاندارد ۳۵ (DTA/DTL)</button>
-          <button class="chip" onclick="setQ('اجاره ماهانه ۲۵ میلیون تومان به مدت ۳۶ ماه با نرخ تنزیل ۲۴ درصد استاندارد ۴۴')">اجاره استاندارد ۴۴ (IFRS 16)</button>
-          <button class="chip" onclick="setQ('حسابداری بهره وام برای ساخت کارخانه')">جستجوی BM25 در ۴۴ استاندارد</button>
-          <button class="chip" onclick="setQ('شبا IR060120000000001234567890 معتبر است؟')">اعتبارسنجی شبا و بانک</button>
-        </div>
-        <div class="row">
-          <input id="lab-input" value="(۱۰/۳) * ۳۰۰ میلیون" placeholder="هر معادله، محاسبه مالیاتی، صورت‌وضعیت پیمانکاری، عیدی، استاندارد ۴۴ یا سوال حسابداری بنویسید..." />
-          <button class="btn btn-run" onclick="runLab()">⚡ اجرا در موتور v3</button>
-        </div>
-        <pre class="out" id="lab-out">یک نمونه را انتخاب کنید یا مسئله خود را بنویسید؛ همچنین می‌توانید بنچمارک ۵۰سوالی NeroBench-IR-50 یا ممیزی زنده هر ۴ اپ نِرو را اجرا کنید...</pre>
+    <!-- Primary Autonomous Action & Batch Command Center -->
+    <div class="card" style="margin-bottom:20px; border-color:rgba(16,185,129,0.5);">
+      <h2>
+        <span>🚀 مرکز عملیات و مرتب‌سازی انبوه (دستور بده → خودکار انجام می‌دهد و در برنامه ثبت می‌کند!)</span>
+        <button class="btn btn-amber" onclick="scanDropzone()">📂 اسکن فوری پوشه Dropzone</button>
+      </h2>
+
+      <div class="presets">
+        <button class="chip" onclick="loadSampleBatch()">📥 نمونه: مرتب‌سازی انبوه پیامک بانکی + حذف تکراری + جفت کردن کارت‌به‌کارت</button>
+        <button class="chip" onclick="runDirectivePreset('صورت‌وضعیت پیمانکاری ۱۰۰ میلیون تومان ماده ۳۸ را محاسبه و سند دوطرفه ثبت کن', 'corporate', 'auto_commit')">🏗️ ثبت خودکار سند پیمانکاری ماده ۳۸</button>
+        <button class="chip" onclick="runDirectivePreset('حقوق ناخالص ۴۰ میلیون تومان با بیمه و مالیات ۱۴۰۵ را محاسبه و سندش را ثبت کن', 'corporate', 'auto_commit')">💼 ثبت خودکار سند حقوق ۱۴۰۵</button>
+        <button class="chip" onclick="runDirectivePreset('اجاره ماهانه ۲۵ میلیون تومان به مدت ۳۶ ماه با نرخ تنزیل ۲۴ درصد استاندارد ۴۴ را ثبت کن', 'corporate', 'auto_commit')">🏢 ثبت خودکار اجاره استاندارد ۴۴</button>
+        <button class="chip" onclick="runDirectivePreset('ممیزی کامل دفاتر، تراز آزمایشی، آزمون بنفورد و مرتب‌سازی دسته‌های صندوق ورودی', 'auto', 'stage_import')">🕵️ ممیزی خودکار + مرتب‌سازی</button>
       </div>
+
+      <div class="controls">
+        <input id="wk-dir" value="مرتب‌سازی، حذف تکراری‌ها، جفت‌کردن کارت‌به‌کارت و ثبت در برنامه" placeholder="دستور کار خودکار (مثلاً: این پیامک‌ها/فیش‌ها را مرتب و ثبت کن، یا حقوق ۴۰ میلیون را سند بزن)..." />
+        <select id="wk-app">
+          <option value="auto">انتخاب خودکار برنامه فعال</option>
+          <option value="personal">نِرو شخصی (:4781)</option>
+          <option value="freelance">نِرو فریلنسر (:4780)</option>
+          <option value="business">نِرو کسب‌وکار (:4782)</option>
+          <option value="corporate">نِرو شرکتی (:4783)</option>
+        </select>
+        <select id="wk-mode">
+          <option value="stage_import">آماده‌سازی در صندوق ورودی</option>
+          <option value="auto_commit">اجرا و ثبت قطعی مستقیم ⚡</option>
+          <option value="dry_run">پیش‌نمایش بدون تغییر</option>
+        </select>
+        <button class="btn btn-run" onclick="executeWorker()">⚡ اجرای فوری عملیات</button>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+        <div>
+          <div class="sub" style="margin-bottom:4px;">📋 پیامک‌های بانکی انبوه (با خط خالی یا --- جدا کنید):</div>
+          <textarea id="wk-sms" placeholder="بانک ملت&#10;برداشت ۵۰,۰۰۰,۰۰۰ ریال&#10;تاریخ ۱۴۰۵/۰۶/۱۲&#10;---&#10;بانک سامان&#10;واریز ۵۰,۰۰۰,۰۰۰ ریال&#10;تاریخ ۱۴۰۵/۰۶/۱۲"></textarea>
+        </div>
+        <div>
+          <div class="sub" style="margin-bottom:4px;">📁 یا آپلود چندتایی عکس فیش/رسید و صورت‌حساب CSV (پردازش موازی روی همه هسته‌ها):</div>
+          <input type="file" id="wk-files" multiple accept="image/*,.csv,.txt" style="padding:20px;border-style:dashed;" />
+          <div class="sub" id="dz-path" style="margin-top:8px;">مسیر پوشه اتوماتیک Dropzone: ...</div>
+        </div>
+      </div>
+
+      <div class="steps" id="wk-steps"></div>
+      <pre class="out" id="wk-out">آماده دریافت دستور کار، دسته پیامک‌های بانکی یا عکس فیش‌ها برای پردازش موازی و ثبت مستقیم در نِرو حساب...</pre>
+      <div id="wk-table-wrap"></div>
     </div>
 
     <div class="card" style="margin-bottom:20px;">
-      <h2>🔗 وضعیت زنده ۴ اپلیکیشن نِرو حساب + ممیزی یک‌کلیکه CFO (DuPont &amp; Altman Z'')</h2>
+      <h2>🔗 وضعیت زنده ۴ اپلیکیشن نِرو حساب + ممیزی یک‌کلیکه CFO</h2>
       <div class="apps" id="apps-list"></div>
     </div>
 
     <div class="card">
       <div class="row" style="margin-bottom:10px;">
-        <h2 style="margin:0;">🧠 کاتالوگ ۱۶ مدل منتخب ۲۰۲۶ (MoE 30B + 32B Reasoning + Qwen3-VL-32B + Draft)</h2>
+        <h2 style="margin:0;">🧠 موتورهای لوکال (تنظیم خودکار `--parallel 4` و Speculative Decoding برای سرعت حداکثری)</h2>
         <button class="btn btn-stop" onclick="stopAll()">توقف موتورهای llama.cpp</button>
       </div>
       <div class="sub" id="hw-rec" style="margin-bottom:12px;"></div>
@@ -129,26 +167,24 @@
 
 <script>
 async function refresh() {
-  const [h, hw, cat, apps, dls] = await Promise.all([
+  const [h, hw, cat, apps, dls, dz] = await Promise.all([
     fetch('/api/v1/health').then(r=>r.json()),
     fetch('/api/v1/hardware').then(r=>r.json()),
     fetch('/api/v1/catalog').then(r=>r.json()),
     fetch('/api/v1/apps-status').then(r=>r.json()),
     fetch('/api/v1/downloads').then(r=>r.json()),
+    fetch('/v1/worker/dropzone-info').then(r=>r.json()),
   ]);
 
-  document.getElementById('b-status').textContent = 'فعال v' + h.version + ' — ' + h.backend.active_backend;
-  document.getElementById('b-simd').textContent = 'SIMD OCR + حذف سایه: ' + h.simd_backend;
+  document.getElementById('b-status').textContent = 'Worker فعال v' + h.version + ' — ' + h.backend.active_backend;
+  document.getElementById('b-simd').textContent = 'شتاب موازی: ' + h.simd_backend;
   document.getElementById('b-draft').textContent = h.backend.speculative_draft_ready ? '🚀 Speculative 2.5x فعال' : 'Speculative Draft: آماده دانلود';
-  document.getElementById('hw-cpu').textContent = hw.cpu_cores + ' هسته (' + hw.arch + ') | ' + hw.total_ram_gb + ' GB RAM';
-  document.getElementById('hw-gpu').textContent = hw.gpu_name ? ('GPU: ' + hw.gpu_name + ' (' + hw.gpu_vram_gb + ' GB VRAM)') : 'CPU Mode — بهینه با AVX2/NEON + MoE + FlashAttn';
-  document.getElementById('hw-rec').textContent = '💡 پیشنهاد هوشمند سیستم شما (' + hw.recommended_tier + '): ' + hw.recommendation_fa;
-
+  document.getElementById('hw-cpu').textContent = hw.cpu_cores + ' هسته موازی (' + hw.arch + ') | ' + hw.total_ram_gb + ' GB';
+  document.getElementById('hw-gpu').textContent = hw.gpu_name ? ('GPU: ' + hw.gpu_name + ' (' + hw.gpu_vram_gb + ' GB VRAM)') : 'CPU Multi-Core AVX2/NEON + Rayon Parallel';
   document.getElementById('eng-active').textContent = h.backend.active_backend;
-  document.getElementById('eng-detail').textContent =
-    (h.backend.ollama_online ? 'Ollama: آنلاین (' + h.backend.ollama_models.length + ') | ' : '') +
-    (h.backend.lm_studio_online ? 'LM Studio: آنلاین | ' : '') +
-    '۱۸ ابزار + ناظر خوداصلاح‌گر System-2';
+  document.getElementById('eng-detail').textContent = '--parallel 4 + FlashAttn + Zero-Chatter JSON';
+  document.getElementById('dz-path').innerHTML = `مسیر پوشه اتوماتیک Dropzone: <span class="code">${dz.root}</span>`;
+  document.getElementById('hw-rec').textContent = '💡 پیشنهاد هوشمند (' + hw.recommended_tier + '): ' + hw.recommendation_fa;
 
   document.getElementById('apps-list').innerHTML = apps.map(a => `
     <div class="app-pill">
@@ -164,71 +200,131 @@ async function refresh() {
     return `
       <div class="model" style="${isRec ? 'border-color:#10b981;box-shadow:0 0 0 1px rgba(16,185,129,.25);' : ''}">
         <div>
-          <div class="row">
-            <h3>${m.display_name}</h3>
-            ${isRec ? '<span class="badge ok">پیشنهادی</span>' : ''}
-          </div>
+          <div class="row"><h3>${m.display_name}</h3>${isRec ? '<span class="badge ok">پیشنهادی</span>' : ''}</div>
           <p>${m.description_fa}</p>
           <div class="meta">
             <span class="code">${m.size_gb} GB (${m.quant})</span>
             <span class="code">ریاضی: ${m.math_rating}/100</span>
             <span class="code">سرعت: ${m.speed_rating}/100</span>
             ${m.is_moe ? '<span class="code" style="color:#c084fc;">MoE</span>' : ''}
-            ${m.supports_thinking ? '<span class="code" style="color:#34d399;">Thinking</span>' : ''}
             <span class="code">ollama: ${m.ollama_tag}</span>
           </div>
           ${dl && dl.status === 'downloading' ? `<div class="bar"><div style="width:${dl.percent}%"></div></div>` : ''}
         </div>
         <div class="row">
           <button class="btn btn-dl" onclick="dlModel('${m.id}')">${dlText}</button>
-          ${m.installed && m.role !== 'draft_accelerator' ? `<button class="btn btn-run" onclick="runModel('${m.id}')">اجرا با توربو</button>` : ''}
+          ${m.installed && m.role !== 'draft_accelerator' ? `<button class="btn btn-run" onclick="runModel('${m.id}')">اجرا (--parallel 4)</button>` : ''}
         </div>
       </div>
     `;
   }).join('');
 }
 
-function setQ(txt) {
-  document.getElementById('lab-input').value = txt;
-  runLab();
+function loadSampleBatch() {
+  document.getElementById('wk-sms').value = [
+    "بانک ملت\nبرداشت خرید از اسنپ‌فود مبلغ ۲,۵۰۰,۰۰۰ ریال\nتاریخ ۱۴۰۵/۰۶/۱۲",
+    "بانک ملت\nبرداشت خرید از اسنپ‌فود مبلغ ۲,۵۰۰,۰۰۰ ریال\nتاریخ ۱۴۰۵/۰۶/۱۲",
+    "بانک سامان\nخرید از دیجی‌کالا مبلغ ۱۵,۰۰۰,۰۰۰ ریال\nتاریخ ۱۴۰۵/۰۶/۱۲",
+    "بانک ملت\nبرداشت کارت به کارت مبلغ ۵۰,۰۰۰,۰۰۰ ریال\nتاریخ ۱۴۰۵/۰۶/۱۲",
+    "بلوبانک\nواریز مبلغ ۵۰,۰۰۰,۰۰۰ ریال\nتاریخ ۱۴۰۵/۰۶/۱۲",
+    "بانک ملی\nواریز تسویه شاپرک زرین‌پال مبلغ ۱۲۰,۰۰۰,۰۰۰ ریال\nتاریخ ۱۴۰۵/۰۶/۱۳"
+  ].join("\n---\n");
 }
 
-async function runLab() {
-  const q = document.getElementById('lab-input').value.trim();
-  if (!q) return;
-  const out = document.getElementById('lab-out');
-  out.textContent = 'در حال استنتاج نورو-سمبولیک و ممیزی System-2...';
-  const r = await fetch('/v1/chat/completions', {
-    method: 'POST',
-    headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({ model: 'nero-math-pro', messages: [{ role: 'user', content: q }] })
-  }).then(x=>x.json());
-  const msg = r.choices?.[0]?.message?.content || JSON.stringify(r, null, 2);
-  const meta = `\n\n[موتور: ${r.nero_backend} | حلال: ${r.nero_math_solver} | ناظر System-2: ${r.nero_critic_passed ? '✅ تأیید' : '⚠️'} (خوداصلاحی: ${r.nero_critic_repairs || 0}) | زمان: ${r.nero_latency_ms} ms]`;
-  out.textContent = msg + meta;
+async function readUploadedFiles() {
+  const input = document.getElementById('wk-files');
+  const raw_texts = [];
+  const csv_parts = [];
+  const images = [];
+  for (const f of input.files) {
+    const ext = f.name.split('.').pop().toLowerCase();
+    if (ext === 'txt' || ext === 'sms') {
+      raw_texts.push(await f.text());
+    } else if (ext === 'csv') {
+      csv_parts.push(await f.text());
+    } else {
+      const b64 = await new Promise((res) => { const rd = new FileReader(); rd.onload = () => res(rd.result); rd.readAsDataURL(f); });
+      images.push({ filename: f.name, image_base64: b64 });
+    }
+  }
+  return { raw_texts, csv_content: csv_parts.length ? csv_parts.join("\n") : null, images };
+}
+
+function renderJobResult(job) {
+  document.getElementById('wk-steps').innerHTML = (job.steps || []).map(s => `
+    <div class="step-row">
+      <span>${s.status === 'ok' ? '✅' : 'ℹ️'} <strong>${s.step}</strong>: ${s.detail_fa}</span>
+      <span class="code">${s.elapsed_ms} ms</span>
+    </div>
+  `).join('');
+  document.getElementById('wk-out').textContent = `${job.summary_fa}\n\n[وضعیت: ${job.status} | هدف: ${job.target_app}:${job.target_port} | زمان کل: ${job.elapsed_ms} ms]`;
+  const items = job.result_data?.batch_report?.items || [];
+  if (items.length) {
+    document.getElementById('wk-table-wrap').innerHTML = `
+      <table>
+        <thead><tr><th>نوع</th><th>عنوان مرتب‌شده</th><th>مبلغ (تومان)</th><th>بانک / مبدا</th><th>کد کل</th><th>تاریخ</th><th>اطمینان</th></tr></thead>
+        <tbody>${items.slice(0, 50).map(it => `<tr><td>${it.kind}</td><td>${it.title}</td><td>${Math.round(it.amount_toman).toLocaleString()}</td><td>${it.bank_name || '-'}${it.to_bank_name ? ' ← ' + it.to_bank_name : ''}</td><td class="code">${it.gl_code}</td><td>${it.jalali_date || '-'}</td><td>${Math.round(it.confidence * 100)}%</td></tr>`).join('')}</tbody>
+      </table>`;
+  } else {
+    document.getElementById('wk-table-wrap').innerHTML = '';
+  }
+}
+
+async function executeWorker() {
+  document.getElementById('wk-out').textContent = 'در حال اجرای عملیات موازی روی هسته‌های CPU...';
+  const uploaded = await readUploadedFiles();
+  const smsBlob = document.getElementById('wk-sms').value.trim();
+  const raw_texts = smsBlob ? [smsBlob, ...uploaded.raw_texts] : uploaded.raw_texts;
+  const body = {
+    directive: document.getElementById('wk-dir').value.trim(),
+    target_app: document.getElementById('wk-app').value,
+    mode: document.getElementById('wk-mode').value,
+    raw_texts,
+    csv_content: uploaded.csv_content,
+    images: uploaded.images
+  };
+  const r = await fetch('/v1/worker/execute', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) }).then(x=>x.json());
+  if (r.job) renderJobResult(r.job);
+}
+
+async function runDirectivePreset(dir, app, mode) {
+  document.getElementById('wk-dir').value = dir;
+  document.getElementById('wk-app').value = app;
+  document.getElementById('wk-mode').value = mode;
+  document.getElementById('wk-sms').value = '';
+  await executeWorker();
+}
+
+async function scanDropzone() {
+  const app = document.getElementById('wk-app').value;
+  const mode = document.getElementById('wk-mode').value;
+  const r = await fetch('/v1/worker/scan-dropzone', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ target_app: app, mode }) }).then(x=>x.json());
+  if (r.job) renderJobResult(r.job);
+}
+
+async function runWorkerBench() {
+  const b = await fetch('/api/v1/benchmark/worker').then(r=>r.json());
+  document.getElementById('wk-kpi').textContent = `${Math.round(b.throughput_sms_per_sec).toLocaleString()} پیامک/ثانیه`;
+  document.getElementById('wk-sub').textContent = `۱,۰۰۰ پیامک روی ${b.cpu_threads} رشته در ${b.elapsed_ms}ms | حذف تکراری: ${b.duplicates_removed} | جفت کارت: ${b.transfers_paired}`;
 }
 
 async function runBench() {
-  document.getElementById('bench-kpi').textContent = 'در حال اندازه‌گیری...';
   const b = await fetch('/api/v1/benchmark').then(r=>r.json());
-  document.getElementById('bench-kpi').textContent = `${b.simd.simd_megapixels_per_sec} MP/s | ${Math.round(b.exact_math_128bit.ops_per_sec).toLocaleString()} ops/s`;
-  document.getElementById('bench-sub').textContent = `SIMD (${b.simd.simd_backend}): ${b.simd.speedup_vs_scalar}x سریع‌تر | هر محاسبه: ${b.exact_math_128bit.avg_us_per_eval} µs`;
+  document.getElementById('nb-kpi').textContent = `${b.simd.simd_megapixels_per_sec} MP/s`;
+  document.getElementById('nb-sub').textContent = `SIMD (${b.simd.simd_backend}) | ریاضی: ${Math.round(b.exact_math_128bit.ops_per_sec).toLocaleString()} ops/s`;
 }
 
 async function runNeroBench() {
-  document.getElementById('nb-kpi').textContent = 'در حال اجرای ۵۰ آزمون...';
   const nb = await fetch('/api/v1/benchmark/nerobench').then(r=>r.json());
-  document.getElementById('nb-kpi').textContent = `${nb.passed}/${nb.total} (${nb.accuracy_pct}%) در ${(nb.total_us/1000).toFixed(2)} ms`;
-  document.getElementById('nb-sub').textContent = 'تمام ۸ دسته تخصصی با دقت مطلق پاس شدند!';
+  document.getElementById('nb-kpi').textContent = `${nb.passed}/${nb.total} (${nb.accuracy_pct}%)`;
+  document.getElementById('nb-sub').textContent = `تست کامل ۵۰ چالش در ${(nb.total_us/1000).toFixed(2)} ms`;
   const catSummary = Object.entries(nb.by_category).map(([k,v]) => `• ${k}: ${v.passed}/${v.total} (${v.accuracy_pct}%)`).join('\n');
-  document.getElementById('lab-out').textContent = `🏆 گزارش کامل بنچمارک NeroBench-IR-50 (${nb.passed}/${nb.total} = ${nb.accuracy_pct}% در ${(nb.total_us/1000).toFixed(2)} میلی‌ثانیه):\n\n${catSummary}`;
+  document.getElementById('wk-out').textContent = `🏆 بنچمارک NeroBench-IR-50 (${nb.passed}/${nb.total} در ${(nb.total_us/1000).toFixed(2)} ms):\n\n${catSummary}`;
 }
 
 async function auditApp(app, port) {
-  const out = document.getElementById('lab-out');
-  out.textContent = `در حال خواندن ترازنامه، تراز آزمایشی و شاخص آلتمن از ${app} (:${port})...`;
   const r = await fetch('/v1/audit/live-app', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({app, port}) }).then(x=>x.json());
-  out.textContent = r.summary_fa || r.error;
+  document.getElementById('wk-out').textContent = r.summary_fa || r.error;
 }
 
 async function dlModel(id) {
